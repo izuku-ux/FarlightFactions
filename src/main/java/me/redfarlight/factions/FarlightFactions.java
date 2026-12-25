@@ -27,6 +27,7 @@ public class FarlightFactions extends JavaPlugin implements Listener {
     private static final long COOLDOWN_MS = 24L * 60 * 60 * 1000;
 
     private NamespacedKey factionKey, changesKey, lastKey;
+    private Legendary legendary;
 
     // pending == null means the picker; otherwise the "are you sure?" screen
     private static final class Menu implements InventoryHolder {
@@ -48,7 +49,10 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         Shards shards = new Shards(this, teams);
         getServer().getPluginManager().registerEvents(shards, this);
         getCommand("shards").setExecutor(shards);
-        getServer().getPluginManager().registerEvents(new Forge(this, shards), this);
+        saveDefaultConfig();
+        legendary = new Legendary(this, teams);
+        getServer().getPluginManager().registerEvents(legendary, this);
+        getServer().getPluginManager().registerEvents(new Forge(this, shards, teams, legendary), this);
     }
 
     // Saved on the player, so it survives restarts
@@ -105,6 +109,7 @@ public class FarlightFactions extends JavaPlugin implements Listener {
     private void join(Player p, Faction f) {
         if (factionOf(p) != null) {
             if (!canChange(p)) return;
+            if (factionOf(p) == Faction.WEAPONSMITH) legendary.reclaim(p);
             p.getPersistentDataContainer().set(changesKey, PersistentDataType.INTEGER, changesUsed(p) + 1);
             p.getPersistentDataContainer().set(lastKey, PersistentDataType.LONG, System.currentTimeMillis());
         }

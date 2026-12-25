@@ -77,13 +77,26 @@ public class Shards implements CommandExecutor, Listener {
 
     public int count(Player p, Type type) {
         int total = 0;
-        for (ItemStack item : p.getInventory().getContents()) {
+        for (ItemStack item : p.getInventory().getStorageContents()) {
             if (isShard(item) && type.name().equals(
                     item.getItemMeta().getPersistentDataContainer().get(key, PersistentDataType.STRING))) {
                 total += item.getAmount();
             }
         }
         return total;
+    }
+
+    public void take(Player p, Type type, int amount) {
+        ItemStack[] items = p.getInventory().getStorageContents();
+        for (ItemStack item : items) {
+            if (amount <= 0) break;
+            if (!isShard(item) || !type.name().equals(
+                    item.getItemMeta().getPersistentDataContainer().get(key, PersistentDataType.STRING))) continue;
+            int used = Math.min(amount, item.getAmount());
+            item.setAmount(item.getAmount() - used);
+            amount -= used;
+        }
+        p.getInventory().setStorageContents(items);
     }
 
     private void give(Player p, Type type, int amount) {
@@ -172,16 +185,26 @@ public class Shards implements CommandExecutor, Listener {
         }
     }
 
-    // Admin testing: /shards <steel|war|arcane> [amount]
+    // Admins: /shards <type> [amount], /shards give <player> <type> [amount], /shards reset <player>
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!(sender instanceof Player p)) return true;
         try {
-            Type type = Type.valueOf(args[0].toUpperCase(Locale.ROOT));
-            int amount = args.length > 1 ? Integer.parseInt(args[1]) : 1;
-            give(p, type, Math.max(1, Math.min(amount, 64)));
+            if (args[0].equalsIgnoreCase("reset")) {
+                Player target = Bukkit.getPlayerExact(args[1]);
+                target.getPersistentDataContainer().remove(new NamespacedKey(plugin, "last_forge"));
+                sender.sendMessage("Daily forge reset for " + target.getName());
+                return true;
+            }
+            boolean toOther = args[0].equalsIgnoreCase("give");
+            Player target = toOther ? Bukkit.getPlayerExact(args[1]) : (Player) sender;
+            int i = toOther ? 2 : 0;
+            Type type = Type.valueOf(args[i].toUpperCase(Locale.ROOT));
+            int amount = args.length > i + 1 ? Integer.parseInt(args[i + 1]) : 1;
+            amount = Math.max(1, Math.min(amount, 64));
+            give(target, type, amount);
+            if (toOther) sender.sendMessage("Gave " + amount + " " + type.title + " to " + target.getName());
         } catch (RuntimeException ex) {
-            p.sendMessage("/shards <steel|war|arcane> [amount]");
+            sender.sendMessage("/shards <type> [amount] | give <player> <type> [amount] | reset <player>");
         }
         return true;
     }

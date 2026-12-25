@@ -63,6 +63,11 @@ public class Teams implements CommandExecutor, Listener {
         return team != null && team.contains(b);
     }
 
+    // Teammates, or in the 5-minute truce after leaving
+    public boolean allied(UUID a, UUID b) {
+        return areTeammates(a, b) || truces.getOrDefault(Set.of(a, b), 0L) > System.currentTimeMillis();
+    }
+
     private static void say(Player p, String text, NamedTextColor color) {
         p.sendMessage(Component.text(text, color));
     }
