@@ -53,6 +53,7 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         saveDefaultConfig();
         legendary = new Legendary(this, teams);
         getServer().getPluginManager().registerEvents(legendary, this);
+        getServer().getScheduler().runTaskTimer(this, new Models(this, legendary), 20L, 20L);
         Armour armour = new Armour(this, teams, legendary);
         getServer().getPluginManager().registerEvents(armour, this);
         relics = new Relics(this, teams);

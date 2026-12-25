@@ -66,6 +66,7 @@ public class Shards implements CommandExecutor, Listener {
         meta.displayName(Component.text(type.title, type.color).decoration(TextDecoration.ITALIC, false));
         meta.setEnchantmentGlintOverride(true);
         meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, type.name());
+        Models.apply(meta, type.name().toLowerCase() + "_shard");
         item.setItemMeta(meta);
         return item;
     }

@@ -148,6 +148,7 @@ public class Legendary implements Listener {
         if (w.isRelic()) meta.setEnchantmentGlintOverride(true);
         meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, id);
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, w.name());
+        Models.apply(meta, Models.name(w));
         item.setItemMeta(meta);
         issued.put(id, w);
         return item;
@@ -561,11 +562,9 @@ public class Legendary implements Listener {
             e.setCancelled(true);
             return;
         }
-        if (w != Weapon.BOW || !p.isSneaking() || e.getForce() < 0.95f
-                || !(e.getProjectile() instanceof AbstractArrow arrow)) return;
+        // Every shot fires the selected power
+        if (w != Weapon.BOW || !(e.getProjectile() instanceof AbstractArrow arrow)) return;
         Power power = power(p, w);
-        if (cooling(p, power)) return;
-        cooldowns.put(slot(p, power), System.currentTimeMillis() + power.cooldown * 1000L);
         arrow.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, power.name());
         if (power == Power.HOMING) home(p, arrow);
         if (power == Power.TRIPLE) {
@@ -618,19 +617,14 @@ public class Legendary implements Listener {
             case BLAST -> {
                 at.getWorld().spawnParticle(Particle.EXPLOSION, at, 6, 1, 1, 1);
                 at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
-                for (LivingEntity t : enemies(p, e.getEntity(), 4)) t.damage(6, p); // no block damage
+                for (LivingEntity t : enemies(p, e.getEntity(), 4)) later(t, p, 6); // no block damage
             }
             case WARP -> {
                 Location to = at.clone().setDirection(p.getLocation().getDirection());
                 if (to.getBlock().isPassable() && to.clone().add(0, 1, 0).getBlock().isPassable()) p.teleport(to);
                 else p.sendActionBar(Component.text("No room to teleport there", NamedTextColor.RED));
             }
-            case GRAPPLE -> {
-                Vector pull = at.toVector().subtract(p.getLocation().toVector());
-                leaping.add(p.getUniqueId());
-                p.setVelocity(pull.normalize().multiply(Math.min(2.2, pull.length() / 8 + 0.5)).add(new Vector(0, 0.3, 0)));
-                Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 80L);
-            }
+            case GRAPPLE -> grapple(p, at);
             case ICE -> {
                 if (target != null) freeze(target, 40);
             }
@@ -639,12 +633,39 @@ public class Legendary implements Listener {
             }
             case STORM -> {
                 at.getWorld().strikeLightningEffect(at);
-                if (target != null) target.damage(6, p);
+                if (target != null) later(target, p, 6);
             }
             case FLOAT -> {
                 if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 40, 2));
             }
             default -> { }
         }
+    }
+
+    private void later(LivingEntity target, Player p, double damage) {
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!target.isDead()) target.damage(damage, p);
+        }, 11L);
+    }
+
+    // Keeps pulling until you arrive, so one nudge can't get lost to ground friction
+    private void grapple(Player p, Location hook) {
+        leaping.add(p.getUniqueId());
+        new BukkitRunnable() {
+            int ticks;
+
+            @Override
+            public void run() {
+                if (++ticks > 40 || !p.isOnline() || p.isDead() || p.getWorld() != hook.getWorld()
+                        || p.getLocation().distanceSquared(hook) < 6) {
+                    cancel();
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 60L);
+                    return;
+                }
+                Vector pull = hook.toVector().subtract(p.getLocation().toVector()).normalize().multiply(1.2);
+                if (ticks < 5) pull.setY(Math.max(pull.getY(), 0.45)); // get off the ground first
+                p.setVelocity(pull);
+            }
+        }.runTaskTimer(plugin, 1L, 1L);
     }
 }
