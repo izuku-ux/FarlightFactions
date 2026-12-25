@@ -42,6 +42,9 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         changesKey = new NamespacedKey(this, "changes");
         lastKey = new NamespacedKey(this, "last_change");
         getServer().getPluginManager().registerEvents(this, this);
+        Teams teams = new Teams(this);
+        getServer().getPluginManager().registerEvents(teams, this);
+        getCommand("team").setExecutor(teams);
     }
 
     // Saved on the player, so it survives restarts
