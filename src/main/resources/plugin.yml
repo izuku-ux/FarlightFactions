@@ -1,5 +1,5 @@
 name: FarlightFactions
-version: '0.2'
+version: '0.3'
 main: me.redfarlight.factions.FarlightFactions
 api-version: '26.3'
 commands:
@@ -9,3 +9,10 @@ commands:
   team:
     description: Manage your team
     usage: /team <invite|accept|leave|kick|info>
+  shards:
+    description: Give yourself shards (admin testing)
+    usage: /shards <steel|war|arcane> [amount]
+    permission: farlight.admin
+permissions:
+  farlight.admin:
+    default: op

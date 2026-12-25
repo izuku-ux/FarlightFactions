@@ -45,6 +45,10 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         Teams teams = new Teams(this);
         getServer().getPluginManager().registerEvents(teams, this);
         getCommand("team").setExecutor(teams);
+        Shards shards = new Shards(this, teams);
+        getServer().getPluginManager().registerEvents(shards, this);
+        getCommand("shards").setExecutor(shards);
+        getServer().getPluginManager().registerEvents(new Forge(this, shards), this);
     }
 
     // Saved on the player, so it survives restarts
