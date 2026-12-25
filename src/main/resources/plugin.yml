@@ -1,11 +1,11 @@
 name: FarlightFactions
-version: '0.9'
+version: '0.9.1'
 main: me.redfarlight.factions.FarlightFactions
 api-version: '26.3'
 commands:
   faction:
     description: View or change your faction
-    usage: /faction [change]
+    usage: /faction [change | reset [player]]
   team:
     description: Manage your team
     usage: /team <invite|accept|leave|kick|info>

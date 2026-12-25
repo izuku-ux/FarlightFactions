@@ -130,6 +130,23 @@ public class FarlightFactions extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        // Admin: clears the 24 hour wait and gives back all changes
+        if (args.length >= 1 && args[0].equalsIgnoreCase("reset")) {
+            if (!sender.hasPermission("farlight.admin")) {
+                sender.sendMessage(Component.text("Only ops can do that.", NamedTextColor.RED));
+                return true;
+            }
+            Player target = args.length > 1 ? getServer().getPlayerExact(args[1])
+                    : sender instanceof Player self ? self : null;
+            if (target == null) {
+                sender.sendMessage(Component.text("That player isn't online.", NamedTextColor.RED));
+                return true;
+            }
+            target.getPersistentDataContainer().remove(lastKey);
+            target.getPersistentDataContainer().remove(changesKey);
+            sender.sendMessage(Component.text("Faction changes reset for " + target.getName(), NamedTextColor.GREEN));
+            return true;
+        }
         if (!(sender instanceof Player p)) return true;
         Faction current = factionOf(p);
         if (current == null) {
