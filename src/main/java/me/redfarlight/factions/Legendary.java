@@ -5,11 +5,14 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
@@ -48,6 +51,7 @@ public class Legendary implements Listener {
     public Legendary(FarlightFactions plugin, Teams teams) {
         this.plugin = plugin;
         this.teams = teams;
+        Bukkit.getScheduler().runTaskTimer(plugin, this::zoom, 5L, 5L);
         this.key = new NamespacedKey(plugin, "meteor_mace");
         this.file = new File(plugin.getDataFolder(), "legendaries.yml");
         this.typeKey = new NamespacedKey(plugin, "weapon");
@@ -197,6 +201,18 @@ public class Legendary implements Listener {
 
         if (w == Weapon.LASTSTAND && p.getHealth() <= 8) e.setDamage(e.getDamage() * 1.5);
         if (!buffed(p, w)) return;
+        if (w == Weapon.SKY && p.getFallDistance() > 1.5f) { // same idea as a mace smash
+            double fall = p.getFallDistance();
+            double extra = fall <= 3 ? fall * 4 : fall <= 8 ? 12 + (fall - 3) * 2 : 22 + (fall - 8);
+            e.setDamage(e.getDamage() + Math.min(extra, 30));
+            p.setFallDistance(0);
+            p.getWorld().playSound(target.getLocation(), Sound.ITEM_MACE_SMASH_GROUND, 1f, 1f);
+        }
+        if (w == Weapon.BREAKER && target instanceof Player other) other.setCooldown(Material.SHIELD, 100);
+        if (w == Weapon.STUN) {
+            freeze(target);
+            buffs.remove(slot(p, w));
+        }
         if (w == Weapon.LIFESTEAL) p.heal(e.getFinalDamage() * 0.3);
         if (w == Weapon.VENOM) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 80, 1));
         if (w == Weapon.WITHER) target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 80, 1));
@@ -224,13 +240,15 @@ public class Legendary implements Listener {
         Player p = e.getPlayer();
         if (!p.isSneaking() || !mayUse(p)) return;
         Weapon w = typeOf(e.getItem());
-        if (w.cooldown == 0) return;
+        if (w.cooldown == 0 || w.base == Material.BOW) return;
+        e.setUseInteractedBlock(Event.Result.DENY); // don't strip logs while using a power
         long left = cooldowns.getOrDefault(slot(p, w), 0L) - System.currentTimeMillis();
         if (left > 0) {
             p.sendActionBar(Component.text(w.title + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
             return;
         }
         if (w == Weapon.SHADOW && !shadowStep(p)) return; // no target, no cooldown
+        if (w == Weapon.THROW && !throwAxe(p)) return;
         cooldowns.put(slot(p, w), System.currentTimeMillis() + w.cooldown * 1000L);
         p.sendActionBar(Component.text(w.title + "!", NamedTextColor.GOLD));
 
@@ -266,6 +284,17 @@ public class Legendary implements Listener {
             case LIFESTEAL -> buffs.put(slot(p, w), System.currentTimeMillis() + 8000);
             case VENOM, WITHER -> buffs.put(slot(p, w), System.currentTimeMillis() + 10_000);
             case MIRROR -> buffs.put(slot(p, w), System.currentTimeMillis() + 3000);
+            case SKY -> {
+                buffs.put(slot(p, w), System.currentTimeMillis() + 30_000);
+                p.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 600, 3));
+            }
+            case BREAKER, STUN -> buffs.put(slot(p, w), System.currentTimeMillis() + 8000);
+            case BERSERK -> {
+                p.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 160, 0));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 160, 1));
+            }
+            case EARTH -> earthSplit(p);
+            case QUAKE -> slam(p);
             default -> { }
         }
     }
@@ -348,6 +377,150 @@ public class Legendary implements Listener {
             Vector away = target.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
             if (away.lengthSquared() > 0.01) away.normalize();
             target.setVelocity(away.multiply(1.2).setY(0.6));
+        }
+    }
+
+    private void freeze(LivingEntity t) {
+        t.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 6));
+        frozen.put(t.getUniqueId(), System.currentTimeMillis() + 2000);
+    }
+
+    private boolean ally(Player p, Entity e) {
+        return e == p || (e instanceof Player other && teams.allied(p.getUniqueId(), other.getUniqueId()));
+    }
+
+    private boolean throwAxe(Player p) {
+        if (p.getTargetEntity(20) instanceof LivingEntity target && !ally(p, target)
+                && !(target instanceof ArmorStand)) {
+            target.damage(9, p);
+            target.getWorld().spawnParticle(Particle.SWEEP_ATTACK, target.getLocation().add(0, 1, 0), 3);
+            p.getWorld().playSound(p.getLocation(), Sound.ITEM_TRIDENT_THROW, 1f, 0.8f);
+            return true;
+        }
+        p.sendActionBar(Component.text("No target in range", NamedTextColor.RED));
+        return false;
+    }
+
+    private void earthSplit(Player p) {
+        Vector step = p.getLocation().getDirection().setY(0).normalize();
+        Set<UUID> hit = new HashSet<>();
+        for (int i = 1; i <= 10; i++) {
+            Location at = p.getLocation().add(step.clone().multiply(i));
+            p.getWorld().spawnParticle(Particle.EXPLOSION, at, 1);
+            for (Entity near : p.getWorld().getNearbyEntities(at, 1.5, 2, 1.5)) {
+                if (near instanceof LivingEntity t && !(near instanceof ArmorStand) && !ally(p, near)
+                        && hit.add(near.getUniqueId())) {
+                    t.damage(7, p);
+                    t.setVelocity(new Vector(0, 0.8, 0));
+                }
+            }
+        }
+    }
+
+    // Hawkeye: heavy slowness narrows the view, which works as a zoom on Java
+    private void zoom() {
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (p.isSneaking() && held(p) == Weapon.HAWKEYE) {
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 10, 5, false, false));
+            }
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onShoot(EntityShootBowEvent e) {
+        Weapon w = typeOf(e.getBow());
+        if (w == null || !(e.getEntity() instanceof Player p)) return;
+        if (!mayUse(p)) {
+            e.setCancelled(true);
+            return;
+        }
+        if (w.cooldown == 0 || !p.isSneaking() || e.getForce() < 0.95f
+                || !(e.getProjectile() instanceof AbstractArrow arrow)) return;
+        long left = cooldowns.getOrDefault(slot(p, w), 0L) - System.currentTimeMillis();
+        if (left > 0) {
+            p.sendActionBar(Component.text(w.title + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
+            return;
+        }
+        cooldowns.put(slot(p, w), System.currentTimeMillis() + w.cooldown * 1000L);
+        arrow.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, w.name());
+        if (w == Weapon.HOMING) home(p, arrow);
+        if (w == Weapon.TRIPLE) {
+            for (double angle : new double[]{-0.15, 0.15}) {
+                Arrow extra = p.launchProjectile(Arrow.class, arrow.getVelocity().rotateAroundY(angle));
+                extra.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+            }
+        }
+    }
+
+    // Turns only a little each tick, so it can still be dodged
+    private void home(Player p, AbstractArrow arrow) {
+        new BukkitRunnable() {
+            int ticks;
+
+            @Override
+            public void run() {
+                if (++ticks > 60 || arrow.isDead() || arrow.isInBlock()) {
+                    cancel();
+                    return;
+                }
+                LivingEntity target = null;
+                double best = Double.MAX_VALUE;
+                for (LivingEntity t : enemies(p, arrow, 6)) {
+                    double d = t.getLocation().distanceSquared(arrow.getLocation());
+                    if (d < best && p.hasLineOfSight(t)) {
+                        best = d;
+                        target = t;
+                    }
+                }
+                if (target == null) return;
+                Vector v = arrow.getVelocity();
+                double speed = v.length();
+                Vector want = target.getEyeLocation().toVector().subtract(arrow.getLocation().toVector()).normalize();
+                arrow.setVelocity(v.normalize().multiply(0.8).add(want.multiply(0.2)).normalize().multiply(speed));
+            }
+        }.runTaskTimer(plugin, 2L, 1L);
+    }
+
+    @EventHandler
+    public void onArrowHit(ProjectileHitEvent e) {
+        String type = e.getEntity().getPersistentDataContainer().get(typeKey, PersistentDataType.STRING);
+        if (type == null || !(e.getEntity().getShooter() instanceof Player p)) return;
+        e.getEntity().getPersistentDataContainer().remove(typeKey);
+        Weapon w = Weapon.valueOf(type);
+        Location at = e.getEntity().getLocation();
+        LivingEntity target = e.getHitEntity() instanceof LivingEntity t && !ally(p, t) ? t : null;
+
+        switch (w) {
+            case BLAST -> {
+                at.getWorld().spawnParticle(Particle.EXPLOSION, at, 6, 1, 1, 1);
+                at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
+                for (LivingEntity t : enemies(p, e.getEntity(), 4)) t.damage(6, p); // no block damage
+            }
+            case WARP -> {
+                Location to = at.clone().setDirection(p.getLocation().getDirection());
+                if (to.getBlock().isPassable() && to.clone().add(0, 1, 0).getBlock().isPassable()) p.teleport(to);
+                else p.sendActionBar(Component.text("No room to teleport there", NamedTextColor.RED));
+            }
+            case GRAPPLE -> {
+                Vector pull = at.toVector().subtract(p.getLocation().toVector());
+                leaping.add(p.getUniqueId());
+                p.setVelocity(pull.normalize().multiply(Math.min(2.2, pull.length() / 8 + 0.5)).add(new Vector(0, 0.3, 0)));
+                Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 80L);
+            }
+            case ICE -> {
+                if (target != null) freeze(target);
+            }
+            case TOXIC -> {
+                if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 100, 1));
+            }
+            case STORM -> {
+                at.getWorld().strikeLightningEffect(at);
+                if (target != null) target.damage(6, p);
+            }
+            case FLOAT -> {
+                if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 40, 2));
+            }
+            default -> { }
         }
     }
 }

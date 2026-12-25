@@ -48,13 +48,10 @@ public class Forge implements Listener {
         }
     }
 
-    // Menu slots, in the same order as the Weapon list: maces on top, swords below
-    private static final int[] WEAPON_SLOTS = {2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16};
+    // Menu slots, in Weapon order: maces, swords, axes, then two rows of bows
+    private static final int[] WEAPON_SLOTS = {2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16,
+            19, 20, 21, 22, 23, 24, 25, 29, 30, 31, 32, 33, 38, 39, 40, 41, 42};
 
-    // Steel, War, Arcane
-    private static int[] cost(Weapon w) {
-        return w.isMace() ? new int[]{12, 30, 8} : new int[]{8, 20, 4};
-    }
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
 
     private static final class Menu implements InventoryHolder {
@@ -206,7 +203,7 @@ public class Forge implements Listener {
         if (s.base != null) {
             // Half the shards and the mace come back
             b.getWorld().dropItemNaturally(at, s.base);
-            int[] cost = cost(s.weapon);
+            int[] cost = s.weapon.cost();
             for (Shards.Type type : Shards.Type.values()) {
                 b.getWorld().dropItemNaturally(at, shards.create(type, cost[type.ordinal()] / 2));
             }
@@ -242,34 +239,34 @@ public class Forge implements Listener {
 
     private void open(Player p, Site s) {
         Menu menu = new Menu(s);
-        menu.inventory = Bukkit.createInventory(menu, 27, Component.text("The Forge"));
+        menu.inventory = Bukkit.createInventory(menu, 54, Component.text("The Forge"));
         if (s.faction == Faction.WEAPONSMITH) {
             for (Weapon w : Weapon.values()) {
-                int[] cost = cost(w);
+                int[] cost = w.cost();
                 String status = taken(w) ? "Taken" : s.base == null ? "Click to forge" : "Forge is busy";
                 if (s.base != null && s.weapon == w) {
                     status = "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
                 }
                 menu.inventory.setItem(WEAPON_SLOTS[w.ordinal()], icon(w.base,
                         Component.text(w.title, NamedTextColor.GOLD), w.ability,
-                        "Needs 1 " + (w.isMace() ? "mace" : "netherite sword") + ", " + cost[0] + " Steel, "
+                        "Needs 1 " + w.baseName() + ", " + cost[0] + " Steel, "
                                 + cost[1] + " War, " + cost[2] + " Arcane", status));
             }
         } else {
             menu.inventory.setItem(13, icon(Material.BARRIER,
                     Component.text("Your faction's items are coming soon", NamedTextColor.GRAY)));
         }
-        int slot = 20;
+        int slot = 48;
         for (Shards.Type type : Shards.Type.values()) {
             menu.inventory.setItem(slot, icon(type.material,
                     Component.text("You have " + shards.count(p, type) + " " + type.title + "(s)", type.color)));
-            slot += 2;
+            slot++;
         }
         p.openInventory(menu.inventory);
     }
 
     private void start(Player p, Site s, Weapon w) {
-        int[] cost = cost(w);
+        int[] cost = w.cost();
         long last = p.getPersistentDataContainer().getOrDefault(lastForgeKey, PersistentDataType.LONG, 0L);
         String problem = null;
         int baseSlot = -1;
@@ -284,7 +281,7 @@ public class Forge implements Listener {
         else if (s.base != null) problem = "This Forge is busy.";
         else if (System.currentTimeMillis() - last < DAY_MS) problem = "You already forged today.";
         else if (taken(w)) problem = "The " + w.title + " is already taken.";
-        else if (baseSlot < 0) problem = "You need a normal " + (w.isMace() ? "mace." : "netherite sword.");
+        else if (baseSlot < 0) problem = "You need a normal " + w.baseName() + ".";
         else if (shards.count(p, Shards.Type.STEEL) < cost[0] || shards.count(p, Shards.Type.WAR) < cost[1]
                 || shards.count(p, Shards.Type.ARCANE) < cost[2]) problem = "Not enough shards.";
         if (problem != null) {
