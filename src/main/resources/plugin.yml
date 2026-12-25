@@ -1,5 +1,5 @@
 name: FarlightFactions
-version: '0.8'
+version: '0.9'
 main: me.redfarlight.factions.FarlightFactions
 api-version: '26.3'
 commands:

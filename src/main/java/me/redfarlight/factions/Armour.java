@@ -31,6 +31,7 @@ public class Armour implements Listener {
     private final Map<UUID, Long> stormReady = new HashMap<>();
     private final Map<UUID, Integer> hidden = new HashMap<>(); // player -> which vanish this is
     private int vanishCount;
+    private final Map<UUID, Long> lastSneak = new HashMap<>();
 
     public Armour(FarlightFactions plugin, Teams teams, Legendary legendary) {
         this.plugin = plugin;
@@ -39,30 +40,22 @@ public class Armour implements Listener {
         Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 10L);
     }
 
-    // The set being worn, or null if it isn't a full set on an Armoursmith
-    private Weapon set(Player p) {
-        if (plugin.factionOf(p) != Faction.ARMOURSMITH) return null;
-        Weapon found = null;
+    // True if an Armoursmith is wearing all four pieces
+    private boolean set(Player p) {
+        if (plugin.factionOf(p) != Faction.ARMOURSMITH) return false;
         for (ItemStack piece : p.getInventory().getArmorContents()) {
-            Weapon w = legendary.typeOf(piece);
-            if (w == null || !w.isArmour() || (found != null && found != w)) return null;
-            found = w;
+            if (legendary.typeOf(piece) != Weapon.ARMOUR) return false;
         }
-        return found;
+        return true;
     }
 
     private void tick() {
         for (Player p : Bukkit.getOnlinePlayers()) {
             removeWrongFaction(p);
-            Weapon set = set(p);
-            boolean titan = set == Weapon.TITAN;
-            modifier(p, Attribute.MAX_HEALTH, "titan_health", 8, AttributeModifier.Operation.ADD_NUMBER, titan);
-            modifier(p, Attribute.KNOCKBACK_RESISTANCE, "titan_knockback", 0.4, AttributeModifier.Operation.ADD_NUMBER, titan);
-            modifier(p, Attribute.MOVEMENT_SPEED, "titan_speed", -0.15, AttributeModifier.Operation.MULTIPLY_SCALAR_1, titan);
-            if (set == Weapon.EMBER) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 40, 0, false, false));
-                if (p.isInWater()) p.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 40, 0, false, false));
-            }
+            boolean on = set(p);
+            modifier(p, Attribute.MAX_HEALTH, "titan_health", 8, AttributeModifier.Operation.ADD_NUMBER, on);
+            modifier(p, Attribute.KNOCKBACK_RESISTANCE, "titan_knockback", 0.4, AttributeModifier.Operation.ADD_NUMBER, on);
+            if (on) p.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 40, 0, false, false));
         }
     }
 
@@ -94,8 +87,11 @@ public class Armour implements Listener {
     @EventHandler
     public void onSneak(PlayerToggleSneakEvent e) {
         Player p = e.getPlayer();
-        if (!e.isSneaking() || set(p) != Weapon.PHANTOM) return;
+        if (!e.isSneaking() || !set(p)) return;
         long now = System.currentTimeMillis();
+        long last = lastSneak.getOrDefault(p.getUniqueId(), 0L);
+        lastSneak.put(p.getUniqueId(), now);
+        if (now - last > 400) return; // needs a double tap
         if (now < phantomReady.getOrDefault(p.getUniqueId(), 0L)) return;
         phantomReady.put(p.getUniqueId(), now + 15_000);
         int vanish = ++vanishCount;
@@ -129,12 +125,11 @@ public class Armour implements Listener {
     public void onDamage(EntityDamageByEntityEvent e) {
         if (e.getDamager() instanceof Player attacker) reveal(attacker); // attacking breaks the vanish
         if (!(e.getEntity() instanceof Player p)) return;
-        Weapon set = set(p);
-        if (set == Weapon.PHANTOM) e.setDamage(e.getDamage() * 1.15);
+        if (!set(p)) return;
         if (!(e.getDamageSource().getCausingEntity() instanceof LivingEntity attacker) || attacker == p) return;
-        if (set == Weapon.EMBER) attacker.setFireTicks(60);
+        attacker.setFireTicks(60);
         long now = System.currentTimeMillis();
-        if (set == Weapon.STORM_ARMOUR && now >= stormReady.getOrDefault(p.getUniqueId(), 0L)
+        if (now >= stormReady.getOrDefault(p.getUniqueId(), 0L)
                 && ThreadLocalRandom.current().nextDouble() < 0.2) {
             stormReady.put(p.getUniqueId(), now + 3000);
             attacker.getWorld().strikeLightningEffect(attacker.getLocation());

@@ -15,7 +15,9 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -36,6 +38,7 @@ public class Forge implements Listener {
         final int x, y, z;
         ItemStack base;   // the item being forged, null when idle
         Weapon weapon;
+        UUID forger;
         long finishes;
 
         Site(UUID owner, Faction faction, UUID world, int x, int y, int z, UUID label) {
@@ -48,16 +51,12 @@ public class Forge implements Listener {
         }
     }
 
-    // Menu slots, in Weapon order: maces, swords, axes, then two rows of bows
-    private static final int[] WEAPON_SLOTS = {2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16,
-            19, 20, 21, 22, 23, 24, 25, 29, 30, 31, 32, 33, 38, 39, 40, 41, 42};
-
-    private static final int[] ARMOUR_SLOTS = {10, 12, 14, 16};
+    private static final int[] WEAPON_SLOTS = {10, 12, 14, 16};
     private static final int[] RELIC_SLOTS = {11, 13, 15, 29, 31, 33};
 
     private static int slotOf(Weapon w) {
-        if (w.isArmour()) return ARMOUR_SLOTS[w.ordinal() - Weapon.TITAN.ordinal()];
-        if (w.isRelic()) return RELIC_SLOTS[w.ordinal() - Weapon.LIFE.ordinal()];
+        if (w.isArmour()) return 13;
+        if (w.isRelic()) return RELIC_SLOTS[w.ordinal() - Weapon.DOOM.ordinal()];
         return WEAPON_SLOTS[w.ordinal()];
     }
 
@@ -97,7 +96,9 @@ public class Forge implements Listener {
                     UUID.fromString(yml.getString(id + ".label")));
             s.base = yml.getItemStack(id + ".base");
             s.finishes = yml.getLong(id + ".finishes");
-            s.weapon = Weapon.valueOf(yml.getString(id + ".weapon", "METEOR"));
+            s.weapon = Weapon.named(yml.getString(id + ".weapon"));
+            String forger = yml.getString(id + ".forger");
+            s.forger = forger == null ? s.owner : UUID.fromString(forger);
             sites.put(s.owner, s);
         }
 
@@ -108,12 +109,13 @@ public class Forge implements Listener {
         recipe.setIngredient('D', Material.DIAMOND);
         recipe.setIngredient('S', Material.SMITHING_TABLE);
         Bukkit.addRecipe(recipe);
+        Bukkit.getOnlinePlayers().forEach(p -> p.discoverRecipe(recipeKey));
 
         Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
     }
 
     private ItemStack forgeItem() {
-        ItemStack item = new ItemStack(Material.SMITHING_TABLE);
+        ItemStack item = new ItemStack(Material.ANVIL);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(Component.text("The Forge", NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.setEnchantmentGlintOverride(true);
@@ -134,6 +136,7 @@ public class Forge implements Listener {
             yml.set(id + ".label", s.label.toString());
             yml.set(id + ".base", s.base);
             yml.set(id + ".finishes", s.finishes);
+            yml.set(id + ".forger", s.forger == null ? null : s.forger.toString());
             yml.set(id + ".weapon", s.weapon == null ? null : s.weapon.name());
         }
         try {
@@ -155,26 +158,46 @@ public class Forge implements Listener {
         return total;
     }
 
-    // No room left under the server limit
+    // No room left under the server limit (armour is limited per player instead)
     private boolean taken(Weapon w) {
-        return made(w) + w.pieces() > w.limit() * w.pieces();
+        return !w.isArmour() && made(w) >= w.limit();
+    }
+
+    // Shows the Forge recipe in the recipe book
+    @EventHandler
+    public void onJoin(PlayerJoinEvent e) {
+        e.getPlayer().discoverRecipe(new NamespacedKey(plugin, "the_forge"));
+    }
+
+    // Anvils fall like sand; a placed Forge stays put
+    @EventHandler
+    public void onFall(EntityChangeBlockEvent e) {
+        if (siteAt(e.getBlock()) != null) e.setCancelled(true);
     }
 
     private void tick() {
         for (Site s : sites.values()) {
             World world = Bukkit.getWorld(s.world);
             if (world == null || !world.isChunkLoaded(s.x >> 4, s.z >> 4)) continue;
+            Block block = world.getBlockAt(s.x, s.y, s.z); // older Forges become anvils
+            if (block.getType() == Material.SMITHING_TABLE) block.setType(Material.ANVIL, false);
             world.spawnParticle(Particle.ENCHANT, s.x + 0.5, s.y + 1.5, s.z + 0.5, 20, 0.3, 0.3, 0.3, 0.5);
             if (s.base == null) continue;
             if (System.currentTimeMillis() < s.finishes) {
                 world.spawnParticle(Particle.FLAME, s.x + 0.5, s.y + 1.1, s.z + 0.5, 10, 0.3, 0.1, 0.3, 0.02);
                 continue;
             }
+            if (s.weapon == null) { // was forging an item that no longer exists
+                world.dropItemNaturally(new Location(world, s.x + 0.5, s.y + 1.2, s.z + 0.5), s.base);
+                s.base = null;
+                save();
+                continue;
+            }
             Location top = new Location(world, s.x + 0.5, s.y + 1.2, s.z + 0.5);
             for (ItemStack made : legendary.create(s.weapon, s.base)) {
                 Item drop = world.dropItem(top, made);
                 drop.setVelocity(new Vector());
-                drop.setOwner(s.owner); // only the forger can grab it for 5 minutes
+                drop.setOwner(s.forger); // only the forger can grab it for 5 minutes
                 Bukkit.getScheduler().runTaskLater(plugin, () -> drop.setOwner(null), 20L * 300);
             }
             s.base = null;
@@ -216,7 +239,8 @@ public class Forge implements Listener {
         e.setDropItems(false);
         Location at = b.getLocation().add(0.5, 0.5, 0.5);
         b.getWorld().dropItemNaturally(at, forgeItem());
-        if (s.base != null) {
+        if (s.base != null && s.weapon != null) {
+            if (s.weapon.isArmour()) legendary.addArmourSets(s.forger, -1);
             // Half the shards and the mace come back
             b.getWorld().dropItemNaturally(at, s.base);
             int[] cost = s.weapon.cost();
@@ -233,7 +257,10 @@ public class Forge implements Listener {
         Site s = siteAt(e.getClickedBlock());
         if (s == null) return;
         Player p = e.getPlayer();
-        if (p.isSneaking() && e.getItem() != null) return;
+        if (p.isSneaking() && e.getItem() != null) {
+            e.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY); // never open the vanilla anvil
+            return;
+        }
         e.setCancelled(true);
         boolean mine = p.getUniqueId().equals(s.owner) || teams.areTeammates(p.getUniqueId(), s.owner);
         if (!mine || plugin.factionOf(p) != s.faction) {
@@ -267,7 +294,8 @@ public class Forge implements Listener {
                     Component.text(w.title, NamedTextColor.GOLD), w.ability,
                     "Needs 1 " + w.baseName() + ", " + cost[0] + " Steel, "
                             + cost[1] + " War, " + cost[2] + " Arcane",
-                    made(w) / w.pieces() + " of " + w.limit() + " made", status));
+                    w.isArmour() ? "You have forged " + legendary.armourSets(p.getUniqueId()) + " of "
+                            + Weapon.ARMOUR_SETS_PER_PLAYER + " sets" : made(w) + " of " + w.limit() + " made", status));
         }
         int slot = 48;
         for (Shards.Type type : Shards.Type.values()) {
@@ -294,6 +322,7 @@ public class Forge implements Listener {
         else if (s.base != null) problem = "This Forge is busy.";
         else if (System.currentTimeMillis() - last < DAY_MS) problem = "You already forged today.";
         else if (taken(w)) problem = "The " + w.title + " is already taken.";
+        else if (w.isArmour() && legendary.armourSets(p.getUniqueId()) >= Weapon.ARMOUR_SETS_PER_PLAYER) problem = "You already forged your 2 armour sets.";
         else if (baseSlot < 0) problem = "You need a normal " + w.baseName() + ".";
         else if (shards.count(p, Shards.Type.STEEL) < cost[0] || shards.count(p, Shards.Type.WAR) < cost[1]
                 || shards.count(p, Shards.Type.ARCANE) < cost[2]) problem = "Not enough shards.";
@@ -305,6 +334,8 @@ public class Forge implements Listener {
         p.getInventory().setItem(baseSlot, null);
         for (Shards.Type type : Shards.Type.values()) shards.take(p, type, cost[type.ordinal()]);
         s.weapon = w;
+        s.forger = p.getUniqueId();
+        if (w.isArmour()) legendary.addArmourSets(p.getUniqueId(), 1);
         int minutes = Math.max(1, plugin.getConfig().getInt("forge-minutes", 20));
         s.finishes = System.currentTimeMillis() + minutes * 60_000L;
         p.getPersistentDataContainer().set(lastForgeKey, PersistentDataType.LONG, System.currentTimeMillis());

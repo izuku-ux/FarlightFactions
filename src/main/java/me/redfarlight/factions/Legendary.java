@@ -19,6 +19,9 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.event.inventory.PrepareAnvilEvent;
+import org.bukkit.event.inventory.PrepareGrindstoneEvent;
+import org.bukkit.event.inventory.PrepareSmithingEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -34,6 +37,7 @@ import org.bukkit.util.Vector;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 
 // Legendary items: each one belongs to a single faction
 public class Legendary implements Listener {
@@ -56,16 +60,23 @@ public class Legendary implements Listener {
         this.file = new File(plugin.getDataFolder(), "legendaries.yml");
         this.typeKey = new NamespacedKey(plugin, "weapon");
         YamlConfiguration yml = YamlConfiguration.loadConfiguration(file);
-        for (String id : yml.getStringList("meteor_mace")) issued.put(id, Weapon.METEOR); // from 0.4
+        var crafted = yml.getConfigurationSection("armour");
+        if (crafted != null) {
+            for (String id : crafted.getKeys(false)) armourSets.put(id, crafted.getInt(id));
+        }
         var section = yml.getConfigurationSection("issued");
         if (section != null) {
-            for (String id : section.getKeys(false)) issued.put(id, Weapon.valueOf(section.getString(id)));
+            for (String id : section.getKeys(false)) {
+                Weapon w = Weapon.named(section.getString(id));
+                if (w != null) issued.put(id, w);
+            }
         }
     }
 
     private void save() {
         YamlConfiguration yml = new YamlConfiguration();
         issued.forEach((id, w) -> yml.set("issued." + id, w.name()));
+        armourSets.forEach((id, n) -> yml.set("armour." + id, n));
         try {
             yml.save(file);
         } catch (IOException ex) {
@@ -78,30 +89,44 @@ public class Legendary implements Listener {
     }
 
     private Relics relics;
+    private final Map<String, Integer> armourSets = new HashMap<>(); // sets each player has forged
+    private final Map<String, Long> procs = new HashMap<>();
+    private final Map<String, Integer> choice = new HashMap<>();
+
+    public int armourSets(UUID player) {
+        return armourSets.getOrDefault(player.toString(), 0);
+    }
+
+    public void addArmourSets(UUID player, int change) {
+        armourSets.put(player.toString(), Math.max(0, armourSets(player) + change));
+        save();
+    }
 
     public void setRelics(Relics relics) {
         this.relics = relics;
     }
 
     public Weapon typeOf(ItemStack item) {
-        if (!isLegendary(item)) return null;
-        String type = item.getItemMeta().getPersistentDataContainer().get(typeKey, PersistentDataType.STRING);
-        return type == null ? Weapon.METEOR : Weapon.valueOf(type);
+        if (item == null || !item.hasItemMeta()) return null;
+        var data = item.getItemMeta().getPersistentDataContainer();
+        if (!data.has(key)) return null;
+        String type = data.get(typeKey, PersistentDataType.STRING);
+        return type == null ? null : Weapon.named(type);
     }
 
+    // Items from older versions no longer count
     public boolean isLegendary(ItemStack item) {
-        return item != null && item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(key);
+        return typeOf(item) != null;
     }
 
     // Keeps any enchantments from the item used to forge it. Armour makes four pieces
     public List<ItemStack> create(Weapon w, ItemStack base) {
         List<ItemStack> made = new ArrayList<>();
         if (w.isArmour()) {
-            String set = w.title.replace(" Set", "");
-            made.add(piece(w, Material.NETHERITE_HELMET, set + " Helmet", base));
-            made.add(piece(w, Material.NETHERITE_CHESTPLATE, set + " Chestplate", base));
-            made.add(piece(w, Material.NETHERITE_LEGGINGS, set + " Leggings", base));
-            made.add(piece(w, Material.NETHERITE_BOOTS, set + " Boots", base));
+            made.add(piece(w, Material.DIAMOND_HELMET, "Farlight Helmet", base));
+            made.add(piece(w, Material.DIAMOND_CHESTPLATE, "Farlight Chestplate", base));
+            made.add(piece(w, Material.DIAMOND_LEGGINGS, "Farlight Leggings", base));
+            made.add(piece(w, Material.DIAMOND_BOOTS, "Farlight Boots", base));
         } else {
             made.add(piece(w, w.base, w.title, base));
         }
@@ -187,12 +212,47 @@ public class Legendary implements Listener {
         }
     }
 
-    private static String slot(Player p, Weapon w) {
-        return p.getUniqueId() + ":" + w.name();
+    private static String slot(Player p, Power power) {
+        return p.getUniqueId() + ":" + power.name();
     }
 
-    private boolean buffed(Player p, Weapon w) {
-        return buffs.getOrDefault(slot(p, w), 0L) > System.currentTimeMillis();
+    private boolean buffed(Player p, Power power) {
+        return buffs.getOrDefault(slot(p, power), 0L) > System.currentTimeMillis();
+    }
+
+    private void buff(Player p, Power power, int seconds) {
+        buffs.put(slot(p, power), System.currentTimeMillis() + seconds * 1000L);
+    }
+
+    // Rolls an on-hit effect, then puts it on cooldown
+    private boolean proc(Player p, String name, double chance, int seconds) {
+        String id = p.getUniqueId() + ":" + name;
+        long now = System.currentTimeMillis();
+        if (now < procs.getOrDefault(id, 0L) || ThreadLocalRandom.current().nextDouble() >= chance) return false;
+        procs.put(id, now + seconds * 1000L);
+        return true;
+    }
+
+    private List<Power> powers(Weapon w) {
+        return Arrays.stream(Power.values()).filter(x -> x.weapon == w).toList();
+    }
+
+    private Power power(Player p, Weapon w) {
+        return powers(w).get(choice.getOrDefault(p.getUniqueId() + ":" + w.name(), 0));
+    }
+
+    // Each weapon type remembers its own choice
+    private void cycle(Player p, Weapon w) {
+        String id = p.getUniqueId() + ":" + w.name();
+        choice.put(id, (choice.getOrDefault(id, 0) + 1) % powers(w).size());
+        show(p, power(p, w));
+    }
+
+    private void show(Player p, Power power) {
+        long left = cooldowns.getOrDefault(slot(p, power), 0L) - System.currentTimeMillis();
+        p.sendActionBar(left > 0
+                ? Component.text(power.title + " (" + (left / 1000 + 1) + "s)", NamedTextColor.RED)
+                : Component.text(power.title, NamedTextColor.GOLD));
     }
 
     private Weapon held(Player p) {
@@ -206,9 +266,9 @@ public class Legendary implements Listener {
         if (e.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
                 && e.getCause() != EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK) return;
 
-        // Mirror Blade: the victim is parrying
+        // Reflect: the victim is parrying
         if (e.getEntity() instanceof Player victim && e.getDamager() instanceof LivingEntity attacker
-                && held(victim) == Weapon.MIRROR && buffed(victim, Weapon.MIRROR)) {
+                && held(victim) == Weapon.SWORD && buffed(victim, Power.MIRROR)) {
             e.setCancelled(true);
             attacker.damage(e.getDamage() * 0.6); // no source, so it can't bounce back and forth
             return;
@@ -223,24 +283,39 @@ public class Legendary implements Listener {
         }
         if (!(e.getEntity() instanceof LivingEntity target)) return;
         if (target instanceof Player other && teams.allied(p.getUniqueId(), other.getUniqueId())) return;
+        boolean direct = e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK;
 
-        if (w == Weapon.LASTSTAND && p.getHealth() <= 8) e.setDamage(e.getDamage() * 1.5);
-        if (!buffed(p, w)) return;
-        if (w == Weapon.SKY && p.getFallDistance() > 1.5f) { // same idea as a mace smash
-            double fall = p.getFallDistance();
-            double extra = fall <= 3 ? fall * 4 : fall <= 8 ? 12 + (fall - 3) * 2 : 22 + (fall - 8);
-            e.setDamage(e.getDamage() + Math.min(extra, 30));
-            p.setFallDistance(0);
-            p.getWorld().playSound(target.getLocation(), Sound.ITEM_MACE_SMASH_GROUND, 1f, 1f);
+        if (w == Weapon.SWORD) {
+            if (p.getHealth() <= 8) e.setDamage(e.getDamage() * 1.5);
+            p.heal(e.getFinalDamage() * 0.15);
+            if (direct && proc(p, "poison", 0.19, 8)) {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 80, 1));
+            }
+            if (direct && proc(p, "wither", 0.15, 10)) {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 60, 1));
+            }
         }
-        if (w == Weapon.BREAKER && target instanceof Player other) other.setCooldown(Material.SHIELD, 100);
-        if (w == Weapon.STUN) {
-            freeze(target);
-            buffs.remove(slot(p, w));
+        if (w == Weapon.MACE && direct) {
+            if (proc(p, "lightning", 0.19, 10)) {
+                target.getWorld().strikeLightningEffect(target.getLocation());
+                e.setDamage(e.getDamage() + 6);
+            }
+            if (proc(p, "freeze", 0.10, 20)) freeze(target, 30);
         }
-        if (w == Weapon.LIFESTEAL) p.heal(e.getFinalDamage() * 0.3);
-        if (w == Weapon.VENOM) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 80, 1));
-        if (w == Weapon.WITHER) target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 80, 1));
+        if (w == Weapon.AXE) {
+            if (buffed(p, Power.SKY) && p.getFallDistance() > 1.5f) { // same idea as a mace smash
+                double fall = p.getFallDistance();
+                double extra = fall <= 3 ? fall * 4 : fall <= 8 ? 12 + (fall - 3) * 2 : 22 + (fall - 8);
+                e.setDamage(e.getDamage() + Math.min(extra, 30));
+                p.setFallDistance(0);
+                p.getWorld().playSound(target.getLocation(), Sound.ITEM_MACE_SMASH_GROUND, 1f, 1f);
+            }
+            if (buffed(p, Power.BREAKER) && target instanceof Player other) other.setCooldown(Material.SHIELD, 100);
+            if (buffed(p, Power.STUN)) {
+                freeze(target, 40);
+                buffs.remove(slot(p, Power.STUN));
+            }
+        }
     }
 
     @EventHandler
@@ -260,19 +335,18 @@ public class Legendary implements Listener {
 
     @EventHandler
     public void onUse(PlayerInteractEvent e) {
-        if (e.getHand() != EquipmentSlot.HAND || !isLegendary(e.getItem())) return;
-        if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
-        Player p = e.getPlayer();
+        if (e.getHand() != EquipmentSlot.HAND) return;
         Weapon w = typeOf(e.getItem());
-        if (w.isRelic()) e.setUseItemInHand(Event.Result.DENY);
-        if (!p.isSneaking() || !mayUse(p, w)) return;
-        if (w.cooldown == 0 || w.base == Material.BOW) return;
+        if (w == null) return;
+        Player p = e.getPlayer();
+        boolean right = e.getAction() == Action.RIGHT_CLICK_AIR || e.getAction() == Action.RIGHT_CLICK_BLOCK;
+        boolean left = e.getAction() == Action.LEFT_CLICK_AIR || e.getAction() == Action.LEFT_CLICK_BLOCK;
+        if (right && w.isRelic()) e.setUseItemInHand(Event.Result.DENY);
+        if (!p.isSneaking() || !mayUse(p, w) || w.isArmour()) return;
+        if (left && !w.isRelic()) cycle(p, w);
+        if (!right || w == Weapon.BOW) return;
         e.setUseInteractedBlock(Event.Result.DENY); // don't strip logs while using a power
-        long left = cooldowns.getOrDefault(slot(p, w), 0L) - System.currentTimeMillis();
-        if (left > 0) {
-            p.sendActionBar(Component.text(w.title + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
-            return;
-        }
+
         if (w.isRelic()) {
             long carried = Arrays.stream(p.getInventory().getContents())
                     .map(this::typeOf).filter(x -> x != null && x.isRelic()).count();
@@ -280,35 +354,26 @@ public class Legendary implements Listener {
                 p.sendActionBar(Component.text("You can only carry 2 relics", NamedTextColor.RED));
                 return;
             }
-            if (!relics.use(p, w)) return;
+            relics.use(p, w);
+            return;
         }
-        if (w == Weapon.SHADOW && !shadowStep(p)) return; // no target, no cooldown
-        if (w == Weapon.THROW && !throwAxe(p)) return;
-        cooldowns.put(slot(p, w), System.currentTimeMillis() + w.cooldown * 1000L);
-        p.sendActionBar(Component.text(w.title + "!", NamedTextColor.GOLD));
 
-        switch (w) {
-            case METEOR -> leap(p);
-            case GRAVITY -> {
+        Power power = power(p, w);
+        if (cooling(p, power)) return;
+        if (power == Power.SHADOW && !shadowStep(p)) return; // no target, no cooldown
+        if (power == Power.THROW && !throwAxe(p)) return;
+        cooldowns.put(slot(p, power), System.currentTimeMillis() + power.cooldown * 1000L);
+        p.sendActionBar(Component.text(power.title + "!", NamedTextColor.GOLD));
+
+        switch (power) {
+            case LEAP -> leap(p);
+            case PULL -> {
                 for (LivingEntity t : enemies(p, p, 8)) {
                     Vector in = p.getLocation().toVector().subtract(t.getLocation().toVector());
                     if (in.lengthSquared() > 1) t.setVelocity(in.normalize().multiply(1.2).setY(0.4));
                 }
             }
-            case FROST -> {
-                for (LivingEntity t : enemies(p, p, 5)) {
-                    t.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 6));
-                    t.setFreezeTicks(140);
-                    frozen.put(t.getUniqueId(), System.currentTimeMillis() + 2000);
-                }
-            }
-            case THUNDER -> {
-                for (LivingEntity t : enemies(p, p, 5)) {
-                    t.getWorld().strikeLightningEffect(t.getLocation()); // no fire damage to builds
-                    t.damage(6, p);
-                }
-            }
-            case VOID -> {
+            case BLOCK -> {
                 for (LivingEntity t : enemies(p, p, 6)) {
                     if (!(t instanceof Player other)) continue;
                     other.setCooldown(Material.SHIELD, 120);
@@ -316,14 +381,12 @@ public class Legendary implements Listener {
                 }
             }
             case DASH -> dash(p);
-            case LIFESTEAL -> buffs.put(slot(p, w), System.currentTimeMillis() + 8000);
-            case VENOM, WITHER -> buffs.put(slot(p, w), System.currentTimeMillis() + 10_000);
-            case MIRROR -> buffs.put(slot(p, w), System.currentTimeMillis() + 3000);
+            case MIRROR -> buff(p, power, 3);
             case SKY -> {
-                buffs.put(slot(p, w), System.currentTimeMillis() + 30_000);
+                buff(p, power, 30);
                 p.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 600, 3));
             }
-            case BREAKER, STUN -> buffs.put(slot(p, w), System.currentTimeMillis() + 8000);
+            case BREAKER, STUN -> buff(p, power, 8);
             case BERSERK -> {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 160, 0));
                 p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 160, 1));
@@ -331,6 +394,35 @@ public class Legendary implements Listener {
             case EARTH -> earthSplit(p);
             case QUAKE -> slam(p);
             default -> { }
+        }
+    }
+
+    private boolean cooling(Player p, Power power) {
+        long left = cooldowns.getOrDefault(slot(p, power), 0L) - System.currentTimeMillis();
+        if (left <= 0) return false;
+        p.sendActionBar(Component.text(power.title + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
+        return true;
+    }
+
+    // A legendary in the right anvil slot would be used up but still count
+    @EventHandler
+    public void onAnvil(PrepareAnvilEvent e) {
+        if (isLegendary(e.getInventory().getItem(1))) e.setResult(null);
+    }
+
+    @EventHandler
+    public void onGrindstone(PrepareGrindstoneEvent e) {
+        ItemStack top = e.getInventory().getItem(0), bottom = e.getInventory().getItem(1);
+        if (top != null && bottom != null && (isLegendary(top) || isLegendary(bottom))) e.setResult(null);
+    }
+
+    // Legendary armour stays diamond
+    @EventHandler
+    public void onSmithing(PrepareSmithingEvent e) {
+        Weapon w = typeOf(e.getInventory().getItem(1));
+        if (w != null && w.isArmour() && e.getResult() != null
+                && e.getResult().getType().name().startsWith("NETHERITE_")) {
+            e.setResult(null);
         }
     }
 
@@ -415,9 +507,9 @@ public class Legendary implements Listener {
         }
     }
 
-    private void freeze(LivingEntity t) {
-        t.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 6));
-        frozen.put(t.getUniqueId(), System.currentTimeMillis() + 2000);
+    private void freeze(LivingEntity t, int ticks) {
+        t.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, 6));
+        frozen.put(t.getUniqueId(), System.currentTimeMillis() + ticks * 50L);
     }
 
     private boolean ally(Player p, Entity e) {
@@ -455,7 +547,7 @@ public class Legendary implements Listener {
     // Hawkeye: heavy slowness narrows the view, which works as a zoom on Java
     private void zoom() {
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (p.isSneaking() && held(p) == Weapon.HAWKEYE) {
+            if (p.isSneaking() && held(p) == Weapon.BOW) {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 10, 5, false, false));
             }
         }
@@ -469,17 +561,14 @@ public class Legendary implements Listener {
             e.setCancelled(true);
             return;
         }
-        if (w.cooldown == 0 || !p.isSneaking() || e.getForce() < 0.95f
+        if (w != Weapon.BOW || !p.isSneaking() || e.getForce() < 0.95f
                 || !(e.getProjectile() instanceof AbstractArrow arrow)) return;
-        long left = cooldowns.getOrDefault(slot(p, w), 0L) - System.currentTimeMillis();
-        if (left > 0) {
-            p.sendActionBar(Component.text(w.title + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
-            return;
-        }
-        cooldowns.put(slot(p, w), System.currentTimeMillis() + w.cooldown * 1000L);
-        arrow.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, w.name());
-        if (w == Weapon.HOMING) home(p, arrow);
-        if (w == Weapon.TRIPLE) {
+        Power power = power(p, w);
+        if (cooling(p, power)) return;
+        cooldowns.put(slot(p, power), System.currentTimeMillis() + power.cooldown * 1000L);
+        arrow.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, power.name());
+        if (power == Power.HOMING) home(p, arrow);
+        if (power == Power.TRIPLE) {
             for (double angle : new double[]{-0.15, 0.15}) {
                 Arrow extra = p.launchProjectile(Arrow.class, arrow.getVelocity().rotateAroundY(angle));
                 extra.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
@@ -521,11 +610,11 @@ public class Legendary implements Listener {
         String type = e.getEntity().getPersistentDataContainer().get(typeKey, PersistentDataType.STRING);
         if (type == null || !(e.getEntity().getShooter() instanceof Player p)) return;
         e.getEntity().getPersistentDataContainer().remove(typeKey);
-        Weapon w = Weapon.valueOf(type);
+        Power power = Power.valueOf(type);
         Location at = e.getEntity().getLocation();
         LivingEntity target = e.getHitEntity() instanceof LivingEntity t && !ally(p, t) ? t : null;
 
-        switch (w) {
+        switch (power) {
             case BLAST -> {
                 at.getWorld().spawnParticle(Particle.EXPLOSION, at, 6, 1, 1, 1);
                 at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
@@ -543,7 +632,7 @@ public class Legendary implements Listener {
                 Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 80L);
             }
             case ICE -> {
-                if (target != null) freeze(target);
+                if (target != null) freeze(target, 40);
             }
             case TOXIC -> {
                 if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 100, 1));
