@@ -34,7 +34,8 @@ public class Forge implements Listener {
         final UUID owner, world, label;
         final Faction faction;
         final int x, y, z;
-        ItemStack base;   // the mace being forged
+        ItemStack base;   // the item being forged, null when idle
+        Weapon weapon;
         long finishes;
 
         Site(UUID owner, Faction faction, UUID world, int x, int y, int z, UUID label) {
@@ -47,7 +48,13 @@ public class Forge implements Listener {
         }
     }
 
-    private static final int STEEL = 12, WAR = 30, ARCANE = 8, MACE_SLOT = 4;
+    // Menu slots, in the same order as the Weapon list: maces on top, swords below
+    private static final int[] WEAPON_SLOTS = {2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16};
+
+    // Steel, War, Arcane
+    private static int[] cost(Weapon w) {
+        return w.isMace() ? new int[]{12, 30, 8} : new int[]{8, 20, 4};
+    }
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
 
     private static final class Menu implements InventoryHolder {
@@ -84,6 +91,7 @@ public class Forge implements Listener {
                     UUID.fromString(yml.getString(id + ".label")));
             s.base = yml.getItemStack(id + ".base");
             s.finishes = yml.getLong(id + ".finishes");
+            s.weapon = Weapon.valueOf(yml.getString(id + ".weapon", "METEOR"));
             sites.put(s.owner, s);
         }
 
@@ -120,6 +128,7 @@ public class Forge implements Listener {
             yml.set(id + ".label", s.label.toString());
             yml.set(id + ".base", s.base);
             yml.set(id + ".finishes", s.finishes);
+            yml.set(id + ".weapon", s.weapon == null ? null : s.weapon.name());
         }
         try {
             yml.save(file);
@@ -133,11 +142,11 @@ public class Forge implements Listener {
         return null;
     }
 
-    // Maces that exist plus maces still being forged
-    private int macesTaken() {
-        int forging = 0;
-        for (Site s : sites.values()) if (s.base != null) forging++;
-        return legendary.issuedCount() + forging;
+    // Already made, or being forged right now
+    private boolean taken(Weapon w) {
+        if (legendary.exists(w)) return true;
+        for (Site s : sites.values()) if (s.base != null && s.weapon == w) return true;
+        return false;
     }
 
     private void tick() {
@@ -151,13 +160,13 @@ public class Forge implements Listener {
                 continue;
             }
             Location top = new Location(world, s.x + 0.5, s.y + 1.2, s.z + 0.5);
-            Item drop = world.dropItem(top, legendary.create(s.base));
+            Item drop = world.dropItem(top, legendary.create(s.weapon, s.base));
             drop.setVelocity(new Vector());
             drop.setOwner(s.owner); // only the forger can grab it for 5 minutes
             Bukkit.getScheduler().runTaskLater(plugin, () -> drop.setOwner(null), 20L * 300);
             s.base = null;
             save();
-            Bukkit.broadcast(Component.text("A Meteor Mace has been forged!", NamedTextColor.GOLD));
+            Bukkit.broadcast(Component.text("The " + s.weapon.title + " has been forged!", NamedTextColor.GOLD));
         }
     }
 
@@ -197,9 +206,10 @@ public class Forge implements Listener {
         if (s.base != null) {
             // Half the shards and the mace come back
             b.getWorld().dropItemNaturally(at, s.base);
-            b.getWorld().dropItemNaturally(at, shards.create(Shards.Type.STEEL, STEEL / 2));
-            b.getWorld().dropItemNaturally(at, shards.create(Shards.Type.WAR, WAR / 2));
-            b.getWorld().dropItemNaturally(at, shards.create(Shards.Type.ARCANE, ARCANE / 2));
+            int[] cost = cost(s.weapon);
+            for (Shards.Type type : Shards.Type.values()) {
+                b.getWorld().dropItemNaturally(at, shards.create(type, cost[type.ordinal()] / 2));
+            }
             Bukkit.broadcast(Component.text("A forge was broken mid-craft!", NamedTextColor.RED));
         }
     }
@@ -234,13 +244,19 @@ public class Forge implements Listener {
         Menu menu = new Menu(s);
         menu.inventory = Bukkit.createInventory(menu, 27, Component.text("The Forge"));
         if (s.faction == Faction.WEAPONSMITH) {
-            String status = s.base == null ? "Click to forge"
-                    : "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
-            menu.inventory.setItem(MACE_SLOT, icon(Material.MACE, Component.text("Meteor Mace", NamedTextColor.GOLD),
-                    "Left: " + Math.max(0, Legendary.LIMIT - macesTaken()) + "/" + Legendary.LIMIT,
-                    "Needs 1 mace, " + STEEL + " Steel, " + WAR + " War, " + ARCANE + " Arcane", status));
+            for (Weapon w : Weapon.values()) {
+                int[] cost = cost(w);
+                String status = taken(w) ? "Taken" : s.base == null ? "Click to forge" : "Forge is busy";
+                if (s.base != null && s.weapon == w) {
+                    status = "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
+                }
+                menu.inventory.setItem(WEAPON_SLOTS[w.ordinal()], icon(w.base,
+                        Component.text(w.title, NamedTextColor.GOLD), w.ability,
+                        "Needs 1 " + (w.isMace() ? "mace" : "netherite sword") + ", " + cost[0] + " Steel, "
+                                + cost[1] + " War, " + cost[2] + " Arcane", status));
+            }
         } else {
-            menu.inventory.setItem(MACE_SLOT, icon(Material.BARRIER,
+            menu.inventory.setItem(13, icon(Material.BARRIER,
                     Component.text("Your faction's items are coming soon", NamedTextColor.GRAY)));
         }
         int slot = 20;
@@ -252,40 +268,40 @@ public class Forge implements Listener {
         p.openInventory(menu.inventory);
     }
 
-    private void start(Player p, Site s) {
+    private void start(Player p, Site s, Weapon w) {
+        int[] cost = cost(w);
         long last = p.getPersistentDataContainer().getOrDefault(lastForgeKey, PersistentDataType.LONG, 0L);
         String problem = null;
-        int maceSlot = -1;
+        int baseSlot = -1;
         ItemStack[] items = p.getInventory().getStorageContents();
         for (int i = 0; i < items.length; i++) {
-            if (items[i] != null && items[i].getType() == Material.MACE && !legendary.isLegendary(items[i])) {
-                maceSlot = i;
+            if (items[i] != null && items[i].getType() == w.base && !legendary.isLegendary(items[i])) {
+                baseSlot = i;
                 break;
             }
         }
         if (sites.get(s.owner) != s || plugin.factionOf(p) != Faction.WEAPONSMITH) problem = "You can't forge here.";
         else if (s.base != null) problem = "This Forge is busy.";
         else if (System.currentTimeMillis() - last < DAY_MS) problem = "You already forged today.";
-        else if (macesTaken() >= Legendary.LIMIT) problem = "All Meteor Maces are taken.";
-        else if (maceSlot < 0) problem = "You need a normal mace.";
-        else if (shards.count(p, Shards.Type.STEEL) < STEEL || shards.count(p, Shards.Type.WAR) < WAR
-                || shards.count(p, Shards.Type.ARCANE) < ARCANE) problem = "Not enough shards.";
+        else if (taken(w)) problem = "The " + w.title + " is already taken.";
+        else if (baseSlot < 0) problem = "You need a normal " + (w.isMace() ? "mace." : "netherite sword.");
+        else if (shards.count(p, Shards.Type.STEEL) < cost[0] || shards.count(p, Shards.Type.WAR) < cost[1]
+                || shards.count(p, Shards.Type.ARCANE) < cost[2]) problem = "Not enough shards.";
         if (problem != null) {
             p.sendMessage(Component.text(problem, NamedTextColor.RED));
             return;
         }
-        s.base = items[maceSlot].clone();
-        p.getInventory().setItem(maceSlot, null);
-        shards.take(p, Shards.Type.STEEL, STEEL);
-        shards.take(p, Shards.Type.WAR, WAR);
-        shards.take(p, Shards.Type.ARCANE, ARCANE);
+        s.base = items[baseSlot].clone();
+        p.getInventory().setItem(baseSlot, null);
+        for (Shards.Type type : Shards.Type.values()) shards.take(p, type, cost[type.ordinal()]);
+        s.weapon = w;
         int minutes = Math.max(1, plugin.getConfig().getInt("forge-minutes", 20));
         s.finishes = System.currentTimeMillis() + minutes * 60_000L;
         p.getPersistentDataContainer().set(lastForgeKey, PersistentDataType.LONG, System.currentTimeMillis());
         save();
         World world = Bukkit.getWorld(s.world);
         if (world != null) world.playSound(new Location(world, s.x, s.y, s.z), Sound.BLOCK_ANVIL_USE, 1f, 1f);
-        Bukkit.broadcast(Component.text(p.getName() + " is forging a Meteor Mace! " + minutes + " minutes to stop it.",
+        Bukkit.broadcast(Component.text(p.getName() + " is forging the " + w.title + "! " + minutes + " minutes to stop it.",
                 NamedTextColor.GOLD));
     }
 
@@ -293,12 +309,15 @@ public class Forge implements Listener {
     public void onClick(InventoryClickEvent e) {
         if (!(e.getView().getTopInventory().getHolder() instanceof Menu menu)) return;
         e.setCancelled(true);
-        if (e.getRawSlot() != MACE_SLOT || !(e.getWhoClicked() instanceof Player p)) return;
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            if (p.getOpenInventory().getTopInventory().getHolder() != menu) return;
-            p.closeInventory();
-            if (menu.site.faction == Faction.WEAPONSMITH) start(p, menu.site);
-        });
+        if (!(e.getWhoClicked() instanceof Player p) || menu.site.faction != Faction.WEAPONSMITH) return;
+        for (Weapon w : Weapon.values()) {
+            if (WEAPON_SLOTS[w.ordinal()] != e.getRawSlot()) continue;
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (p.getOpenInventory().getTopInventory().getHolder() != menu) return;
+                p.closeInventory();
+                start(p, menu.site, w);
+            });
+        }
     }
 
     @EventHandler
