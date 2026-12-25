@@ -148,7 +148,8 @@ public class Legendary implements Listener {
         if (w.isRelic()) meta.setEnchantmentGlintOverride(true);
         meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, id);
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, w.name());
-        Models.apply(meta, Models.name(w));
+        if (w.isArmour()) Models.armour(meta, material);
+        else Models.apply(meta, Models.name(w));
         item.setItemMeta(meta);
         issued.put(id, w);
         return item;

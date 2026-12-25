@@ -5,6 +5,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.*;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.Directional;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
@@ -107,7 +109,7 @@ public class Forge implements Listener {
         recipe.shape("IDI", "DSD", "III");
         recipe.setIngredient('I', Material.IRON_BLOCK);
         recipe.setIngredient('D', Material.DIAMOND);
-        recipe.setIngredient('S', Material.SMITHING_TABLE);
+        recipe.setIngredient('S', Material.ANVIL);
         Bukkit.addRecipe(recipe);
         Bukkit.getOnlinePlayers().forEach(p -> p.discoverRecipe(recipeKey));
 
@@ -120,6 +122,7 @@ public class Forge implements Listener {
         meta.displayName(Component.text("The Forge", NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.setEnchantmentGlintOverride(true);
         meta.getPersistentDataContainer().set(itemKey, PersistentDataType.BYTE, (byte) 1);
+        Models.apply(meta, "forge");
         item.setItemMeta(meta);
         return item;
     }
@@ -144,6 +147,28 @@ public class Forge implements Listener {
         } catch (IOException ex) {
             plugin.getLogger().severe("Could not save forges: " + ex.getMessage());
         }
+    }
+
+    private List<Entity> skins(Block b) {
+        return new ArrayList<>(b.getWorld().getNearbyEntities(b.getLocation().add(0.5, 0.5, 0.5), 0.4, 0.4, 0.4,
+                x -> x instanceof ItemDisplay && x.getPersistentDataContainer().has(itemKey)));
+    }
+
+    // The custom anvil model sits just over the real anvil block
+    private void skin(Block b) {
+        if (!(b.getBlockData() instanceof Directional data) || !skins(b).isEmpty()) return;
+        float yaw = switch (data.getFacing()) {
+            case WEST -> 90f;
+            case NORTH -> 180f;
+            case EAST -> -90f;
+            default -> 0f;
+        };
+        Location at = b.getLocation().add(0.5, 0.5, 0.5);
+        at.setYaw(yaw);
+        b.getWorld().spawn(at, ItemDisplay.class, d -> {
+            d.setItemStack(forgeItem());
+            d.getPersistentDataContainer().set(itemKey, PersistentDataType.BYTE, (byte) 1);
+        });
     }
 
     private Site siteAt(Block b) {
@@ -181,6 +206,7 @@ public class Forge implements Listener {
             if (world == null || !world.isChunkLoaded(s.x >> 4, s.z >> 4)) continue;
             Block block = world.getBlockAt(s.x, s.y, s.z); // older Forges become anvils
             if (block.getType() == Material.SMITHING_TABLE) block.setType(Material.ANVIL, false);
+            skin(block);
             world.spawnParticle(Particle.ENCHANT, s.x + 0.5, s.y + 1.5, s.z + 0.5, 20, 0.3, 0.3, 0.3, 0.5);
             if (s.base == null) continue;
             if (System.currentTimeMillis() < s.finishes) {
@@ -235,6 +261,7 @@ public class Forge implements Listener {
         Entity label = Bukkit.getEntity(s.label);
         if (label != null) label.remove();
         sites.remove(s.owner);
+        for (Entity skin : skins(b)) skin.remove();
         save();
         e.setDropItems(false);
         Location at = b.getLocation().add(0.5, 0.5, 0.5);
