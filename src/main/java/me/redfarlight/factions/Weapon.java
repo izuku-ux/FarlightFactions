@@ -2,7 +2,7 @@ package me.redfarlight.factions;
 
 import org.bukkit.Material;
 
-// One of each exists on the whole server: 5 maces, 7 swords, 7 axes and 10 bows
+// One of each weapon exists; armour sets and relics have 4 to 6 of each
 public enum Weapon {
     METEOR("Meteor Mace", Material.MACE, "Sneak + use: leap and slam", 30),
     GRAVITY("Gravity Mace", Material.MACE, "Sneak + use: pull enemies in", 30),
@@ -32,7 +32,17 @@ public enum Weapon {
     TRIPLE("Triple Bow", Material.BOW, "Sneak + full draw: three arrows", 15),
     TOXIC("Toxic Bow", Material.BOW, "Sneak + full draw: poison arrow", 20),
     STORM("Storm Bow", Material.BOW, "Sneak + full draw: lightning arrow", 30),
-    FLOAT("Float Bow", Material.BOW, "Sneak + full draw: lifts the target", 25);
+    FLOAT("Float Bow", Material.BOW, "Sneak + full draw: lifts the target", 25),
+    TITAN("Titan Set", Material.NETHERITE_CHESTPLATE, "Full set: 4 extra hearts, less knockback, slower", 0),
+    PHANTOM("Phantom Set", Material.NETHERITE_CHESTPLATE, "Full set: sneak to vanish for 3s, take more damage", 0),
+    STORM_ARMOUR("Stormguard Set", Material.NETHERITE_CHESTPLATE, "Full set: lightning may hit attackers", 0),
+    EMBER("Ember Set", Material.NETHERITE_CHESTPLATE, "Full set: fireproof, burns attackers, weak in water", 0),
+    LIFE("Life Relic", Material.GHAST_TEAR, "Sneak + use: heal you and teammates", 45),
+    SPACE("Space Relic", Material.ECHO_SHARD, "Sneak + use: teleport or pull a teammate", 25),
+    TIME("Time Relic", Material.CLOCK, "Sneak + use: slow nearby enemies", 40),
+    NATURE("Nature Relic", Material.SLIME_BALL, "Sneak + use: trap enemies in cobwebs", 30),
+    WARD("Ward Relic", Material.HEART_OF_THE_SEA, "Sneak + use: dome that blocks arrows", 60),
+    SIGHT("Sight Relic", Material.COMPASS, "Sneak + use: reveal enemies nearby", 45);
 
     public final String title, ability;
     public final Material base;
@@ -47,13 +57,47 @@ public enum Weapon {
 
     // Steel, War, Arcane
     public int[] cost() {
+        if (isArmour()) return new int[]{20, 8, 4};
+        if (isRelic()) return new int[]{8, 4, 20};
         if (isMace()) return new int[]{12, 30, 8};
         if (base == Material.BOW) return new int[]{6, 15, 4};
         return new int[]{8, 20, 4};
     }
 
     public String baseName() {
-        return base.name().toLowerCase().replace('_', ' ');
+        return input().name().toLowerCase().replace('_', ' ');
+    }
+
+    public boolean isArmour() {
+        return base == Material.NETHERITE_CHESTPLATE;
+    }
+
+    public boolean isRelic() {
+        return ordinal() >= LIFE.ordinal();
+    }
+
+    public Faction faction() {
+        return isArmour() ? Faction.ARMOURSMITH : isRelic() ? Faction.MAGE : Faction.WEAPONSMITH;
+    }
+
+    // The normal item the Forge asks for
+    public Material input() {
+        return isRelic() ? Material.AMETHYST_BLOCK : base;
+    }
+
+    // Items made per forge
+    public int pieces() {
+        return isArmour() ? 4 : 1;
+    }
+
+    // How many can exist on the server
+    public int limit() {
+        return switch (this) {
+            case TITAN, PHANTOM, STORM_ARMOUR, EMBER, LIFE, SPACE, WARD -> 5;
+            case TIME -> 4;
+            case NATURE, SIGHT -> 6;
+            default -> 1;
+        };
     }
 
     public boolean isMace() {

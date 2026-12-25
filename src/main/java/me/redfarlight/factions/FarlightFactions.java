@@ -28,6 +28,7 @@ public class FarlightFactions extends JavaPlugin implements Listener {
 
     private NamespacedKey factionKey, changesKey, lastKey;
     private Legendary legendary;
+    private Relics relics;
 
     // pending == null means the picker; otherwise the "are you sure?" screen
     private static final class Menu implements InventoryHolder {
@@ -52,7 +53,17 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         saveDefaultConfig();
         legendary = new Legendary(this, teams);
         getServer().getPluginManager().registerEvents(legendary, this);
+        Armour armour = new Armour(this, teams, legendary);
+        getServer().getPluginManager().registerEvents(armour, this);
+        relics = new Relics(this, teams, armour);
+        legendary.setRelics(relics);
+        getServer().getPluginManager().registerEvents(relics, this);
         getServer().getPluginManager().registerEvents(new Forge(this, shards, teams, legendary), this);
+    }
+
+    @Override
+    public void onDisable() {
+        if (relics != null) relics.clearAll();
     }
 
     // Saved on the player, so it survives restarts
@@ -109,7 +120,7 @@ public class FarlightFactions extends JavaPlugin implements Listener {
     private void join(Player p, Faction f) {
         if (factionOf(p) != null) {
             if (!canChange(p)) return;
-            if (factionOf(p) == Faction.WEAPONSMITH) legendary.reclaim(p);
+            legendary.reclaim(p);
             p.getPersistentDataContainer().set(changesKey, PersistentDataType.INTEGER, changesUsed(p) + 1);
             p.getPersistentDataContainer().set(lastKey, PersistentDataType.LONG, System.currentTimeMillis());
         }

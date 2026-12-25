@@ -35,7 +35,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.*;
 
-// Legendary weapons: one of each, Weaponsmith only
+// Legendary items: each one belongs to a single faction
 public class Legendary implements Listener {
     private final FarlightFactions plugin;
     private final Teams teams;
@@ -73,8 +73,14 @@ public class Legendary implements Listener {
         }
     }
 
-    public boolean exists(Weapon w) {
-        return issued.containsValue(w);
+    public int count(Weapon w) {
+        return (int) issued.values().stream().filter(x -> x == w).count();
+    }
+
+    private Relics relics;
+
+    public void setRelics(Relics relics) {
+        this.relics = relics;
     }
 
     public Weapon typeOf(ItemStack item) {
@@ -87,21 +93,38 @@ public class Legendary implements Listener {
         return item != null && item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(key);
     }
 
-    // Keeps any enchantments from the item used to forge it
-    public ItemStack create(Weapon w, ItemStack base) {
+    // Keeps any enchantments from the item used to forge it. Armour makes four pieces
+    public List<ItemStack> create(Weapon w, ItemStack base) {
+        List<ItemStack> made = new ArrayList<>();
+        if (w.isArmour()) {
+            String set = w.title.replace(" Set", "");
+            made.add(piece(w, Material.NETHERITE_HELMET, set + " Helmet", base));
+            made.add(piece(w, Material.NETHERITE_CHESTPLATE, set + " Chestplate", base));
+            made.add(piece(w, Material.NETHERITE_LEGGINGS, set + " Leggings", base));
+            made.add(piece(w, Material.NETHERITE_BOOTS, set + " Boots", base));
+        } else {
+            made.add(piece(w, w.base, w.title, base));
+        }
+        save();
+        return made;
+    }
+
+    private ItemStack piece(Weapon w, Material material, String name, ItemStack base) {
         String id = UUID.randomUUID().toString();
-        ItemStack item = new ItemStack(w.base);
-        item.addUnsafeEnchantments(base.getEnchantments());
+        ItemStack item = new ItemStack(material);
+        base.getEnchantments().forEach((enchantment, level) -> {
+            if (enchantment.canEnchantItem(item)) item.addUnsafeEnchantment(enchantment, level);
+        });
         ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(w.title, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
+        meta.displayName(Component.text(name, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(Component.text(w.ability, NamedTextColor.GRAY),
-                Component.text("Weaponsmiths only", NamedTextColor.RED)));
+                Component.text(w.faction().title + "s only", NamedTextColor.RED)));
         meta.setUnbreakable(true);
+        if (w.isRelic()) meta.setEnchantmentGlintOverride(true);
         meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, id);
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, w.name());
         item.setItemMeta(meta);
         issued.put(id, w);
-        save();
         return item;
     }
 
@@ -110,7 +133,7 @@ public class Legendary implements Listener {
         save();
     }
 
-    // Used when a Weaponsmith switches faction: the mace can be forged again
+    // Used when someone switches faction: their items can be forged again
     public void reclaim(Player p) {
         for (Inventory inv : List.of(p.getInventory(), p.getEnderChest())) {
             for (int i = 0; i < inv.getSize(); i++) {
@@ -118,18 +141,19 @@ public class Legendary implements Listener {
                 if (!isLegendary(item)) continue;
                 free(item);
                 inv.setItem(i, null);
-                p.sendMessage(Component.text("Your legendary weapon returned to the forge.", NamedTextColor.RED));
+                p.sendMessage(Component.text("Your legendary item returned to the forge.", NamedTextColor.RED));
             }
         }
     }
 
-    private boolean mayUse(Entity e) {
-        return e instanceof Player p && plugin.factionOf(p) == Faction.WEAPONSMITH;
+    private boolean mayUse(Entity e, Weapon w) {
+        return e instanceof Player p && plugin.factionOf(p) == w.faction();
     }
 
     @EventHandler
     public void onPickup(EntityPickupItemEvent e) {
-        if (isLegendary(e.getItem().getItemStack()) && !mayUse(e.getEntity())) e.setCancelled(true);
+        Weapon w = typeOf(e.getItem().getItemStack());
+        if (w != null && !mayUse(e.getEntity(), w)) e.setCancelled(true);
     }
 
     @EventHandler
@@ -172,7 +196,8 @@ public class Legendary implements Listener {
     }
 
     private Weapon held(Player p) {
-        return mayUse(p) ? typeOf(p.getInventory().getItemInMainHand()) : null;
+        Weapon w = typeOf(p.getInventory().getItemInMainHand());
+        return w != null && mayUse(p, w) ? w : null;
     }
 
     // Blocks wrong-faction use, and applies the on-hit powers
@@ -192,7 +217,7 @@ public class Legendary implements Listener {
         if (!(e.getDamager() instanceof Player p)) return;
         Weapon w = typeOf(p.getInventory().getItemInMainHand());
         if (w == null) return;
-        if (!mayUse(p)) {
+        if (!mayUse(p, w)) {
             e.setCancelled(true);
             return;
         }
@@ -238,14 +263,24 @@ public class Legendary implements Listener {
         if (e.getHand() != EquipmentSlot.HAND || !isLegendary(e.getItem())) return;
         if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
         Player p = e.getPlayer();
-        if (!p.isSneaking() || !mayUse(p)) return;
         Weapon w = typeOf(e.getItem());
+        if (w.isRelic()) e.setUseItemInHand(Event.Result.DENY);
+        if (!p.isSneaking() || !mayUse(p, w)) return;
         if (w.cooldown == 0 || w.base == Material.BOW) return;
         e.setUseInteractedBlock(Event.Result.DENY); // don't strip logs while using a power
         long left = cooldowns.getOrDefault(slot(p, w), 0L) - System.currentTimeMillis();
         if (left > 0) {
             p.sendActionBar(Component.text(w.title + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
             return;
+        }
+        if (w.isRelic()) {
+            long carried = Arrays.stream(p.getInventory().getContents())
+                    .map(this::typeOf).filter(x -> x != null && x.isRelic()).count();
+            if (carried > 2) {
+                p.sendActionBar(Component.text("You can only carry 2 relics", NamedTextColor.RED));
+                return;
+            }
+            if (!relics.use(p, w)) return;
         }
         if (w == Weapon.SHADOW && !shadowStep(p)) return; // no target, no cooldown
         if (w == Weapon.THROW && !throwAxe(p)) return;
@@ -430,7 +465,7 @@ public class Legendary implements Listener {
     public void onShoot(EntityShootBowEvent e) {
         Weapon w = typeOf(e.getBow());
         if (w == null || !(e.getEntity() instanceof Player p)) return;
-        if (!mayUse(p)) {
+        if (!mayUse(p, w)) {
             e.setCancelled(true);
             return;
         }

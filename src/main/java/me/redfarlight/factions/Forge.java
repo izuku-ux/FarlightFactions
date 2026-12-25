@@ -52,6 +52,15 @@ public class Forge implements Listener {
     private static final int[] WEAPON_SLOTS = {2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16,
             19, 20, 21, 22, 23, 24, 25, 29, 30, 31, 32, 33, 38, 39, 40, 41, 42};
 
+    private static final int[] ARMOUR_SLOTS = {10, 12, 14, 16};
+    private static final int[] RELIC_SLOTS = {11, 13, 15, 29, 31, 33};
+
+    private static int slotOf(Weapon w) {
+        if (w.isArmour()) return ARMOUR_SLOTS[w.ordinal() - Weapon.TITAN.ordinal()];
+        if (w.isRelic()) return RELIC_SLOTS[w.ordinal() - Weapon.LIFE.ordinal()];
+        return WEAPON_SLOTS[w.ordinal()];
+    }
+
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
 
     private static final class Menu implements InventoryHolder {
@@ -139,11 +148,16 @@ public class Forge implements Listener {
         return null;
     }
 
-    // Already made, or being forged right now
+    // Items already made, plus ones being forged right now
+    private int made(Weapon w) {
+        int total = legendary.count(w);
+        for (Site s : sites.values()) if (s.base != null && s.weapon == w) total += w.pieces();
+        return total;
+    }
+
+    // No room left under the server limit
     private boolean taken(Weapon w) {
-        if (legendary.exists(w)) return true;
-        for (Site s : sites.values()) if (s.base != null && s.weapon == w) return true;
-        return false;
+        return made(w) + w.pieces() > w.limit() * w.pieces();
     }
 
     private void tick() {
@@ -157,10 +171,12 @@ public class Forge implements Listener {
                 continue;
             }
             Location top = new Location(world, s.x + 0.5, s.y + 1.2, s.z + 0.5);
-            Item drop = world.dropItem(top, legendary.create(s.weapon, s.base));
-            drop.setVelocity(new Vector());
-            drop.setOwner(s.owner); // only the forger can grab it for 5 minutes
-            Bukkit.getScheduler().runTaskLater(plugin, () -> drop.setOwner(null), 20L * 300);
+            for (ItemStack made : legendary.create(s.weapon, s.base)) {
+                Item drop = world.dropItem(top, made);
+                drop.setVelocity(new Vector());
+                drop.setOwner(s.owner); // only the forger can grab it for 5 minutes
+                Bukkit.getScheduler().runTaskLater(plugin, () -> drop.setOwner(null), 20L * 300);
+            }
             s.base = null;
             save();
             Bukkit.broadcast(Component.text("The " + s.weapon.title + " has been forged!", NamedTextColor.GOLD));
@@ -240,21 +256,18 @@ public class Forge implements Listener {
     private void open(Player p, Site s) {
         Menu menu = new Menu(s);
         menu.inventory = Bukkit.createInventory(menu, 54, Component.text("The Forge"));
-        if (s.faction == Faction.WEAPONSMITH) {
-            for (Weapon w : Weapon.values()) {
-                int[] cost = w.cost();
-                String status = taken(w) ? "Taken" : s.base == null ? "Click to forge" : "Forge is busy";
-                if (s.base != null && s.weapon == w) {
-                    status = "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
-                }
-                menu.inventory.setItem(WEAPON_SLOTS[w.ordinal()], icon(w.base,
-                        Component.text(w.title, NamedTextColor.GOLD), w.ability,
-                        "Needs 1 " + w.baseName() + ", " + cost[0] + " Steel, "
-                                + cost[1] + " War, " + cost[2] + " Arcane", status));
+        for (Weapon w : Weapon.values()) {
+            if (w.faction() != s.faction) continue;
+            int[] cost = w.cost();
+            String status = taken(w) ? "Taken" : s.base == null ? "Click to forge" : "Forge is busy";
+            if (s.base != null && s.weapon == w) {
+                status = "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
             }
-        } else {
-            menu.inventory.setItem(13, icon(Material.BARRIER,
-                    Component.text("Your faction's items are coming soon", NamedTextColor.GRAY)));
+            menu.inventory.setItem(slotOf(w), icon(w.base,
+                    Component.text(w.title, NamedTextColor.GOLD), w.ability,
+                    "Needs 1 " + w.baseName() + ", " + cost[0] + " Steel, "
+                            + cost[1] + " War, " + cost[2] + " Arcane",
+                    made(w) / w.pieces() + " of " + w.limit() + " made", status));
         }
         int slot = 48;
         for (Shards.Type type : Shards.Type.values()) {
@@ -272,12 +285,12 @@ public class Forge implements Listener {
         int baseSlot = -1;
         ItemStack[] items = p.getInventory().getStorageContents();
         for (int i = 0; i < items.length; i++) {
-            if (items[i] != null && items[i].getType() == w.base && !legendary.isLegendary(items[i])) {
+            if (items[i] != null && items[i].getType() == w.input() && !legendary.isLegendary(items[i])) {
                 baseSlot = i;
                 break;
             }
         }
-        if (sites.get(s.owner) != s || plugin.factionOf(p) != Faction.WEAPONSMITH) problem = "You can't forge here.";
+        if (sites.get(s.owner) != s || plugin.factionOf(p) != w.faction() || s.faction != w.faction()) problem = "You can't forge here.";
         else if (s.base != null) problem = "This Forge is busy.";
         else if (System.currentTimeMillis() - last < DAY_MS) problem = "You already forged today.";
         else if (taken(w)) problem = "The " + w.title + " is already taken.";
@@ -306,9 +319,9 @@ public class Forge implements Listener {
     public void onClick(InventoryClickEvent e) {
         if (!(e.getView().getTopInventory().getHolder() instanceof Menu menu)) return;
         e.setCancelled(true);
-        if (!(e.getWhoClicked() instanceof Player p) || menu.site.faction != Faction.WEAPONSMITH) return;
+        if (!(e.getWhoClicked() instanceof Player p)) return;
         for (Weapon w : Weapon.values()) {
-            if (WEAPON_SLOTS[w.ordinal()] != e.getRawSlot()) continue;
+            if (w.faction() != menu.site.faction || slotOf(w) != e.getRawSlot()) continue;
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (p.getOpenInventory().getTopInventory().getHolder() != menu) return;
                 p.closeInventory();
