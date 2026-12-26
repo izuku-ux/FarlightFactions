@@ -8,7 +8,7 @@ public enum Weapon {
     SWORD("Farlight Sword", Material.NETHERITE_SWORD, "Sneak + left-click: switch. Sneak + use: cast", 7),
     AXE("Farlight Axe", Material.NETHERITE_AXE, "Sneak + left-click: switch. Sneak + use: cast", 10),
     BOW("Farlight Bow", Material.BOW, "Sneak + left-click: switch. Every shot uses the power", 15),
-    ARMOUR("Farlight Armour", Material.DIAMOND_CHESTPLATE, "Full set: all powers. Double-tap sneak to vanish", 0),
+    ARMOUR("Farlight Armour", Material.DIAMOND_CHESTPLATE, "Full set. Sneak + left-click: switch. Sneak + use: cast", 0),
     DOOM("Doom Relic", Material.FIRE_CHARGE, "Sneak + use: rain TNT where you look", 5),
     BLACKHOLE("Black Hole Relic", Material.ENDER_EYE, "Sneak + use: drag enemies in, then launch them", 5),
     TIMESTOP("Time Stop Relic", Material.CLOCK, "Sneak + use: freeze enemies and arrows", 4),

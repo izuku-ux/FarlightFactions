@@ -14,7 +14,10 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerToggleSneakEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.block.Action;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -29,9 +32,10 @@ public class Armour implements Listener {
     private final Legendary legendary;
     private final Map<UUID, Long> phantomReady = new HashMap<>();
     private final Map<UUID, Long> stormReady = new HashMap<>();
+    private final Map<UUID, Long> fireReady = new HashMap<>();
     private final Map<UUID, Integer> hidden = new HashMap<>(); // player -> which vanish this is
     private int vanishCount;
-    private final Map<UUID, Long> lastSneak = new HashMap<>();
+    private final Set<UUID> fireChosen = new HashSet<>();
 
     public Armour(FarlightFactions plugin, Teams teams, Legendary legendary) {
         this.plugin = plugin;
@@ -55,7 +59,7 @@ public class Armour implements Listener {
             boolean on = set(p);
             modifier(p, Attribute.MAX_HEALTH, "titan_health", 8, AttributeModifier.Operation.ADD_NUMBER, on);
             modifier(p, Attribute.KNOCKBACK_RESISTANCE, "titan_knockback", 0.4, AttributeModifier.Operation.ADD_NUMBER, on);
-            if (on) p.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 40, 0, false, false));
+            if (!on && hidden.containsKey(p.getUniqueId())) reveal(p); // took the armour off while vanished
         }
     }
 
@@ -84,27 +88,61 @@ public class Armour implements Listener {
         if (!on && has) instance.removeModifier(key);
     }
 
+    // Sneak + left-click switches, sneak + right-click casts (holding a sword or nothing)
     @EventHandler
-    public void onSneak(PlayerToggleSneakEvent e) {
+    public void onUse(PlayerInteractEvent e) {
+        if (e.getHand() != EquipmentSlot.HAND) return;
         Player p = e.getPlayer();
-        if (!e.isSneaking() || !set(p)) return;
-        long now = System.currentTimeMillis();
-        long last = lastSneak.getOrDefault(p.getUniqueId(), 0L);
-        lastSneak.put(p.getUniqueId(), now);
-        if (now - last > 400) return; // needs a double tap
-        if (now < phantomReady.getOrDefault(p.getUniqueId(), 0L)) return;
-        phantomReady.put(p.getUniqueId(), now + 15_000);
+        ItemStack held = p.getInventory().getItemInMainHand();
+        if (!p.isSneaking() || !set(p)) return;
+        if (!held.getType().isAir() && !held.getType().name().endsWith("_SWORD")) return;
+        boolean fire = fireChosen.contains(p.getUniqueId());
+        if (e.getAction() == Action.LEFT_CLICK_AIR || e.getAction() == Action.LEFT_CLICK_BLOCK) {
+            fire = !fire;
+            if (fire) fireChosen.add(p.getUniqueId());
+            else fireChosen.remove(p.getUniqueId());
+            p.sendActionBar(Component.text(fire ? "Fire Immunity" : "Vanish", NamedTextColor.GOLD));
+        } else if (e.getAction() == Action.RIGHT_CLICK_AIR || e.getAction() == Action.RIGHT_CLICK_BLOCK) {
+            if (fire) fireShield(p);
+            else vanish(p);
+        }
+    }
+
+    // True if the power is still recharging
+    private boolean cooling(Player p, Map<UUID, Long> ready, String name) {
+        long left = ready.getOrDefault(p.getUniqueId(), 0L) - System.currentTimeMillis();
+        if (left <= 0) return false;
+        p.sendActionBar(Component.text(name + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED));
+        return true;
+    }
+
+    private void vanish(Player p) {
+        if (cooling(p, phantomReady, "Vanish")) return;
+        phantomReady.put(p.getUniqueId(), System.currentTimeMillis() + 120_000);
         int vanish = ++vanishCount;
         hidden.put(p.getUniqueId(), vanish);
         // Invisibility alone still shows armour, so hide the player from non-teammates
         for (Player other : Bukkit.getOnlinePlayers()) {
             if (other != p && !teams.areTeammates(p.getUniqueId(), other.getUniqueId())) other.hidePlayer(plugin, p);
         }
-        p.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 60, 0, false, false));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 20 * 60, 0, false, false));
         p.sendActionBar(Component.text("Vanished", NamedTextColor.GRAY));
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (hidden.getOrDefault(p.getUniqueId(), 0) == vanish) reveal(p);
-        }, 60L);
+        }, 20L * 60);
+    }
+
+    private void fireShield(Player p) {
+        if (cooling(p, fireReady, "Fire Immunity")) return;
+        fireReady.put(p.getUniqueId(), System.currentTimeMillis() + 180_000);
+        p.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 20 * 60, 0, false, false));
+        p.setFireTicks(0);
+        p.sendActionBar(Component.text("Fire Immunity!", NamedTextColor.GOLD));
+    }
+
+    @EventHandler
+    public void onDeath(PlayerDeathEvent e) {
+        reveal(e.getEntity());
     }
 
     public void reveal(Player p) {
@@ -123,11 +161,12 @@ public class Armour implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent e) {
-        if (e.getDamager() instanceof Player attacker) reveal(attacker); // attacking breaks the vanish
+        // Attacking breaks the vanish, including with arrows
+        if (e.getDamageSource().getCausingEntity() instanceof Player hitter) reveal(hitter);
         if (!(e.getEntity() instanceof Player p)) return;
         if (!set(p)) return;
         if (!(e.getDamageSource().getCausingEntity() instanceof LivingEntity attacker) || attacker == p) return;
-        attacker.setFireTicks(60);
+        if (ThreadLocalRandom.current().nextDouble() < 0.35) attacker.setFireTicks(60); // burning thorns
         long now = System.currentTimeMillis();
         if (now >= stormReady.getOrDefault(p.getUniqueId(), 0L)
                 && ThreadLocalRandom.current().nextDouble() < 0.35) {
