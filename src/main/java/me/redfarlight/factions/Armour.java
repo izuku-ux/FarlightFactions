@@ -130,7 +130,7 @@ public class Armour implements Listener {
         attacker.setFireTicks(60);
         long now = System.currentTimeMillis();
         if (now >= stormReady.getOrDefault(p.getUniqueId(), 0L)
-                && ThreadLocalRandom.current().nextDouble() < 0.2) {
+                && ThreadLocalRandom.current().nextDouble() < 0.35) {
             stormReady.put(p.getUniqueId(), now + 3000);
             attacker.getWorld().strikeLightningEffect(attacker.getLocation());
             attacker.damage(4); // no source, so it can't loop between two wearers

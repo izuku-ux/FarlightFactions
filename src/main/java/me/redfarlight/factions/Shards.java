@@ -133,6 +133,7 @@ public class Shards implements CommandExecutor, Listener {
         LivingEntity dead = e.getEntity();
         Player killer = dead.getKiller();
         if (killer == null || killer == dead) return;
+        if (dead.getPersistentDataContainer().has(new NamespacedKey(plugin, "summoner"))) return;
 
         if (dead instanceof Player victim) {
             if (teams.areTeammates(killer.getUniqueId(), victim.getUniqueId())) return;

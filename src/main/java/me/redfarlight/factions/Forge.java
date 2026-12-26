@@ -54,7 +54,7 @@ public class Forge implements Listener {
     }
 
     private static final int[] WEAPON_SLOTS = {10, 12, 14, 16};
-    private static final int[] RELIC_SLOTS = {11, 13, 15, 29, 31, 33};
+    private static final int[] RELIC_SLOTS = {11, 13, 15, 29, 31, 33, 40};
 
     private static final int[] ARMOUR_SLOTS = {10, 12, 14, 16};
     private static final Material[] ARMOUR_PIECES = {Material.DIAMOND_HELMET, Material.DIAMOND_CHESTPLATE,

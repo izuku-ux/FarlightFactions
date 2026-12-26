@@ -34,6 +34,7 @@ public class Models implements Runnable {
             case DRAGON -> "relic_dragon";
             case UNDEAD -> "relic_undead_king";
             case SOULSWAP -> "relic_soul_swap";
+            case STORM -> "relic_storm";
             default -> null;
         };
     }

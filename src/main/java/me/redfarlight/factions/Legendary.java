@@ -4,6 +4,9 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.block.TileState;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.ArmorStand;
@@ -290,19 +293,17 @@ public class Legendary implements Listener {
         if (w == Weapon.SWORD) {
             if (p.getHealth() <= 8) e.setDamage(e.getDamage() * 1.5);
             p.heal(e.getFinalDamage() * 0.15);
-            if (direct && proc(p, "poison", 0.19, 8)) {
+            if (direct && proc(p, "poison", 0.35, 8)) {
                 target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 80, 1));
             }
-            if (direct && proc(p, "wither", 0.15, 10)) {
+            if (direct && proc(p, "wither", 0.30, 10)) {
                 target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 60, 1));
             }
         }
         if (w == Weapon.MACE && direct) {
-            if (proc(p, "lightning", 0.19, 10)) {
-                target.getWorld().strikeLightningEffect(target.getLocation());
-                e.setDamage(e.getDamage() + 6);
-            }
-            if (proc(p, "freeze", 0.10, 20)) freeze(target, 30);
+            target.getWorld().strikeLightningEffect(target.getLocation()); // every hit, no fire
+            e.setDamage(e.getDamage() + 2);
+            if (proc(p, "freeze", 0.25, 20)) freeze(target, 30);
         }
         if (w == Weapon.AXE) {
             if (buffed(p, Power.SKY) && p.getFallDistance() > 1.5f) { // same idea as a mace smash
@@ -530,11 +531,26 @@ public class Legendary implements Listener {
         return false;
     }
 
+    // Breaks a trench: the block underfoot plus two above
+    private void crack(Player p, Location at) {
+        for (int y = -1; y <= 1; y++) {
+            Block block = at.clone().add(0, y, 0).getBlock();
+            float hardness = block.getType().getHardness();
+            // Leaves bedrock, obsidian, chests and other containers, and anvils (Forges) alone
+            if (block.getType().isAir() || block.isLiquid() || hardness < 0 || hardness >= 50
+                    || block.getState() instanceof TileState || Tag.ANVIL.isTagged(block.getType())) continue;
+            BlockBreakEvent event = new BlockBreakEvent(block, p); // lets protection plugins say no
+            Bukkit.getPluginManager().callEvent(event);
+            if (!event.isCancelled()) block.breakNaturally();
+        }
+    }
+
     private void earthSplit(Player p) {
         Vector step = p.getLocation().getDirection().setY(0).normalize();
         Set<UUID> hit = new HashSet<>();
         for (int i = 1; i <= 10; i++) {
             Location at = p.getLocation().add(step.clone().multiply(i));
+            crack(p, at);
             p.getWorld().spawnParticle(Particle.EXPLOSION, at, 1);
             for (Entity near : p.getWorld().getNearbyEntities(at, 1.5, 2, 1.5)) {
                 if (near instanceof LivingEntity t && !(near instanceof ArmorStand) && !ally(p, near)

@@ -14,7 +14,8 @@ public enum Weapon {
     TIMESTOP("Time Stop Relic", Material.CLOCK, "Sneak + use: freeze enemies and arrows", 4),
     DRAGON("Dragon Relic", Material.DRAGON_BREATH, "Sneak + use: soar and scorch the ground", 5),
     UNDEAD("Undead King Relic", Material.BONE, "Sneak + use: summon an army", 5),
-    SOULSWAP("Soul Swap Relic", Material.ECHO_SHARD, "Sneak + use: swap places and steal hearts", 6);
+    SOULSWAP("Soul Swap Relic", Material.ECHO_SHARD, "Sneak + use: swap places and steal hearts", 6),
+    STORM("Storm Relic", Material.LIGHTNING_ROD, "Sneak + use: 5 seconds of lightning on enemies", 5);
 
     public static final int ARMOUR_SETS_PER_PLAYER = 2;
 

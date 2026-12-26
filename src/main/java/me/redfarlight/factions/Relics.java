@@ -55,6 +55,7 @@ public class Relics implements Listener {
             case DRAGON -> dragon(p) ? 90 : 0;
             case UNDEAD -> undead(p) ? 180 : 0;
             case SOULSWAP -> soulSwap(p) ? 90 : 0;
+            case STORM -> storm(p) ? 120 : 0;
             default -> 0;
         };
         if (seconds == 0) return; // nothing happened, so no cooldown
@@ -196,6 +197,19 @@ public class Relics implements Listener {
         if (isStopped(e.getPlayer())) e.setCancelled(true);
     }
 
+    // Follows the Mage: one strike a second for five seconds
+    private boolean storm(Player p) {
+        repeat(100, t -> {
+            if (t % 20 != 0 || !p.isOnline() || p.isDead()) return;
+            for (LivingEntity e : enemies(p, 10)) {
+                if (mine(p, e)) continue;
+                e.getWorld().strikeLightningEffect(e.getLocation());
+                e.damage(3, p);
+            }
+        }, () -> { });
+        return true;
+    }
+
     private boolean dragon(Player p) {
         p.setVelocity(new Vector(0, 1.6, 0));
         p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 200, 0));
@@ -215,18 +229,23 @@ public class Relics implements Listener {
 
     private boolean undead(Player p) {
         List<Mob> army = new ArrayList<>();
-        for (int i = 0; i < 8; i++) {
-            Location at = p.getLocation().add(2 * Math.cos(i * Math.PI / 4), 0, 2 * Math.sin(i * Math.PI / 4));
+        for (int i = 0; i < 9; i++) {
+            Location at = p.getLocation().add(2 * Math.cos(i * Math.PI * 2 / 9), 0, 2 * Math.sin(i * Math.PI * 2 / 9));
             if (!at.getBlock().isPassable()) at = p.getLocation();
-            Class<? extends Mob> type = i % 2 == 0 ? Zombie.class : Skeleton.class;
+            Class<? extends Mob> type = i % 3 == 0 ? Zombie.class : i % 3 == 1 ? Skeleton.class : WitherSkeleton.class;
             army.add(p.getWorld().spawn(at, type, mob -> {
                 mob.setPersistent(false);
                 mob.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, p.getUniqueId().toString());
                 if (mob instanceof Zombie zombie) zombie.setAdult();
                 var gear = mob.getEquipment();
-                gear.setHelmet(new ItemStack(Material.IRON_HELMET));
-                gear.setChestplate(new ItemStack(Material.IRON_CHESTPLATE));
-                gear.setItemInMainHand(new ItemStack(mob instanceof Zombie ? Material.IRON_SWORD : Material.BOW));
+                gear.setHelmet(new ItemStack(Material.NETHERITE_HELMET));
+                gear.setChestplate(new ItemStack(Material.NETHERITE_CHESTPLATE));
+                gear.setLeggings(new ItemStack(Material.NETHERITE_LEGGINGS));
+                gear.setBoots(new ItemStack(Material.NETHERITE_BOOTS));
+                gear.setItemInMainHand(new ItemStack(mob instanceof Zombie ? Material.IRON_SWORD
+                        : mob instanceof WitherSkeleton ? Material.STONE_SWORD : Material.BOW));
+                gear.setLeggingsDropChance(0);
+                gear.setBootsDropChance(0);
                 gear.setHelmetDropChance(0);
                 gear.setChestplateDropChance(0);
                 gear.setItemInMainHandDropChance(0);
