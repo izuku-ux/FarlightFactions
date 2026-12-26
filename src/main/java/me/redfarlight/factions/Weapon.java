@@ -37,7 +37,7 @@ public enum Weapon {
 
     // Steel, War, Arcane
     public int[] cost() {
-        if (isArmour()) return new int[]{20, 8, 4};
+        if (isArmour()) return new int[]{5, 2, 1}; // per piece
         if (isRelic()) return new int[]{8, 4, 20};
         if (this == MACE) return new int[]{12, 30, 8};
         if (this == BOW) return new int[]{6, 15, 4};
@@ -67,7 +67,7 @@ public enum Weapon {
 
     // Items made per forge
     public int pieces() {
-        return isArmour() ? 4 : 1;
+        return 1;
     }
 
     // How many can exist on the server (not used for armour)

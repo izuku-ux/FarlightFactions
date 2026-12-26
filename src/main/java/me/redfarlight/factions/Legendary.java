@@ -119,14 +119,14 @@ public class Legendary implements Listener {
         return typeOf(item) != null;
     }
 
-    // Keeps any enchantments from the item used to forge it. Armour makes four pieces
+    // Keeps any enchantments from the item used to forge it
     public List<ItemStack> create(Weapon w, ItemStack base) {
         List<ItemStack> made = new ArrayList<>();
         if (w.isArmour()) {
-            made.add(piece(w, Material.DIAMOND_HELMET, "Farlight Helmet", base));
-            made.add(piece(w, Material.DIAMOND_CHESTPLATE, "Farlight Chestplate", base));
-            made.add(piece(w, Material.DIAMOND_LEGGINGS, "Farlight Leggings", base));
-            made.add(piece(w, Material.DIAMOND_BOOTS, "Farlight Boots", base));
+            // The item put in the Forge decides which piece comes out
+            String part = base.getType().name().substring("DIAMOND_".length()).toLowerCase();
+            made.add(piece(w, base.getType(),
+                    "Farlight " + Character.toUpperCase(part.charAt(0)) + part.substring(1), base));
         } else {
             made.add(piece(w, w.base, w.title, base));
         }

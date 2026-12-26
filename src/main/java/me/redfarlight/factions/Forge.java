@@ -56,8 +56,18 @@ public class Forge implements Listener {
     private static final int[] WEAPON_SLOTS = {10, 12, 14, 16};
     private static final int[] RELIC_SLOTS = {11, 13, 15, 29, 31, 33};
 
+    private static final int[] ARMOUR_SLOTS = {10, 12, 14, 16};
+    private static final Material[] ARMOUR_PIECES = {Material.DIAMOND_HELMET, Material.DIAMOND_CHESTPLATE,
+            Material.DIAMOND_LEGGINGS, Material.DIAMOND_BOOTS};
+    private static final int MAX_ARMOUR_PIECES = 8; // two full sets per player
+
+    // "Farlight Helmet" and so on
+    private static String pieceName(Material piece) {
+        String part = piece.name().substring("DIAMOND_".length()).toLowerCase();
+        return "Farlight " + Character.toUpperCase(part.charAt(0)) + part.substring(1);
+    }
+
     private static int slotOf(Weapon w) {
-        if (w.isArmour()) return 13;
         if (w.isRelic()) return RELIC_SLOTS[w.ordinal() - Weapon.DOOM.ordinal()];
         return WEAPON_SLOTS[w.ordinal()];
     }
@@ -307,40 +317,63 @@ public class Forge implements Listener {
         return icon;
     }
 
+    private static ItemStack modelled(ItemStack item, String model) {
+        ItemMeta meta = item.getItemMeta();
+        Models.apply(meta, model);
+        item.setItemMeta(meta);
+        return item;
+    }
+
     private void open(Player p, Site s) {
         Menu menu = new Menu(s);
         menu.inventory = Bukkit.createInventory(menu, 54, Component.text("The Forge"));
         for (Weapon w : Weapon.values()) {
-            if (w.faction() != s.faction) continue;
+            if (w.faction() != s.faction || w.isArmour()) continue;
             int[] cost = w.cost();
             String status = taken(w) ? "Taken" : s.base == null ? "Click to forge" : "Forge is busy";
             if (s.base != null && s.weapon == w) {
                 status = "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
             }
-            menu.inventory.setItem(slotOf(w), icon(w.base,
+            menu.inventory.setItem(slotOf(w), modelled(icon(w.base,
                     Component.text(w.title, NamedTextColor.GOLD), w.ability,
                     "Needs 1 " + w.baseName() + ", " + cost[0] + " Steel, "
                             + cost[1] + " War, " + cost[2] + " Arcane",
-                    w.isArmour() ? "You have forged " + legendary.armourSets(p.getUniqueId()) + " of "
-                            + Weapon.ARMOUR_SETS_PER_PLAYER + " sets" : made(w) + " of " + w.limit() + " made", status));
+                    made(w) + " of " + w.limit() + " made", status), Models.name(w)));
+        }
+        if (s.faction == Faction.ARMOURSMITH) {
+            int[] cost = Weapon.ARMOUR.cost();
+            for (int i = 0; i < ARMOUR_PIECES.length; i++) {
+                Material piece = ARMOUR_PIECES[i];
+                String input = piece.name().toLowerCase().replace('_', ' ');
+                String status = s.base == null ? "Click to forge" : "Forge is busy";
+                if (s.base != null && s.base.getType() == piece) {
+                    status = "Forging: " + Math.max(1, (s.finishes - System.currentTimeMillis()) / 60_000 + 1) + " min left";
+                }
+                menu.inventory.setItem(ARMOUR_SLOTS[i], modelled(icon(piece,
+                        Component.text(pieceName(piece), NamedTextColor.GOLD), Weapon.ARMOUR.ability,
+                        "Needs 1 " + input + ", " + cost[0] + " Steel, " + cost[1] + " War, " + cost[2] + " Arcane",
+                        "You have forged " + legendary.armourSets(p.getUniqueId()) + " of " + MAX_ARMOUR_PIECES + " pieces",
+                        status), input.substring("diamond ".length())));
+            }
         }
         int slot = 48;
         for (Shards.Type type : Shards.Type.values()) {
-            menu.inventory.setItem(slot, icon(type.material,
-                    Component.text("You have " + shards.count(p, type) + " " + type.title + "(s)", type.color)));
+            menu.inventory.setItem(slot, modelled(icon(type.material,
+                    Component.text("You have " + shards.count(p, type) + " " + type.title + "(s)", type.color)),
+                    type.name().toLowerCase() + "_shard"));
             slot++;
         }
         p.openInventory(menu.inventory);
     }
 
-    private void start(Player p, Site s, Weapon w) {
+    private void start(Player p, Site s, Weapon w, Material input) {
         int[] cost = w.cost();
         long last = p.getPersistentDataContainer().getOrDefault(lastForgeKey, PersistentDataType.LONG, 0L);
         String problem = null;
         int baseSlot = -1;
         ItemStack[] items = p.getInventory().getStorageContents();
         for (int i = 0; i < items.length; i++) {
-            if (items[i] != null && items[i].getType() == w.input() && !legendary.isLegendary(items[i])) {
+            if (items[i] != null && items[i].getType() == input && !legendary.isLegendary(items[i])) {
                 baseSlot = i;
                 break;
             }
@@ -349,8 +382,8 @@ public class Forge implements Listener {
         else if (s.base != null) problem = "This Forge is busy.";
         else if (System.currentTimeMillis() - last < DAY_MS) problem = "You already forged today.";
         else if (taken(w)) problem = "The " + w.title + " is already taken.";
-        else if (w.isArmour() && legendary.armourSets(p.getUniqueId()) >= Weapon.ARMOUR_SETS_PER_PLAYER) problem = "You already forged your 2 armour sets.";
-        else if (baseSlot < 0) problem = "You need a normal " + w.baseName() + ".";
+        else if (w.isArmour() && legendary.armourSets(p.getUniqueId()) >= MAX_ARMOUR_PIECES) problem = "You already forged your 8 armour pieces.";
+        else if (baseSlot < 0) problem = "You need a normal " + input.name().toLowerCase().replace('_', ' ') + ".";
         else if (shards.count(p, Shards.Type.STEEL) < cost[0] || shards.count(p, Shards.Type.WAR) < cost[1]
                 || shards.count(p, Shards.Type.ARCANE) < cost[2]) problem = "Not enough shards.";
         if (problem != null) {
@@ -369,7 +402,7 @@ public class Forge implements Listener {
         save();
         World world = Bukkit.getWorld(s.world);
         if (world != null) world.playSound(new Location(world, s.x, s.y, s.z), Sound.BLOCK_ANVIL_USE, 1f, 1f);
-        Bukkit.broadcast(Component.text(p.getName() + " is forging the " + w.title + "! " + minutes + " minutes to stop it.",
+        Bukkit.broadcast(Component.text(p.getName() + " is forging the " + (w.isArmour() ? pieceName(input) : w.title) + "! " + minutes + " minutes to stop it.",
                 NamedTextColor.GOLD));
     }
 
@@ -379,13 +412,21 @@ public class Forge implements Listener {
         e.setCancelled(true);
         if (!(e.getWhoClicked() instanceof Player p)) return;
         for (Weapon w : Weapon.values()) {
-            if (w.faction() != menu.site.faction || slotOf(w) != e.getRawSlot()) continue;
-            Bukkit.getScheduler().runTask(plugin, () -> {
-                if (p.getOpenInventory().getTopInventory().getHolder() != menu) return;
-                p.closeInventory();
-                start(p, menu.site, w);
-            });
+            if (w.isArmour() || w.faction() != menu.site.faction || slotOf(w) != e.getRawSlot()) continue;
+            choose(p, menu, w, w.input());
         }
+        if (menu.site.faction != Faction.ARMOURSMITH) return;
+        for (int i = 0; i < ARMOUR_PIECES.length; i++) {
+            if (ARMOUR_SLOTS[i] == e.getRawSlot()) choose(p, menu, Weapon.ARMOUR, ARMOUR_PIECES[i]);
+        }
+    }
+
+    private void choose(Player p, Menu menu, Weapon w, Material input) {
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (p.getOpenInventory().getTopInventory().getHolder() != menu) return;
+            p.closeInventory();
+            start(p, menu.site, w, input);
+        });
     }
 
     @EventHandler

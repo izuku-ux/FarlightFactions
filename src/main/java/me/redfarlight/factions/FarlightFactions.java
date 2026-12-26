@@ -104,7 +104,17 @@ public class FarlightFactions extends JavaPlugin implements Listener {
                 : "Changes left: " + (MAX_CHANGES - changesUsed(p));
         Menu menu = new Menu(null);
         menu.inventory = getServer().createInventory(menu, 27, Component.text(title));
-        for (Faction f : Faction.values()) menu.inventory.setItem(f.slot, button(f.icon, f.title));
+        for (Faction f : Faction.values()) {
+            ItemStack choice = button(f.icon, f.title);
+            ItemMeta meta = choice.getItemMeta();
+            Models.apply(meta, switch (f) {
+                case ARMOURSMITH -> "chestplate";
+                case WEAPONSMITH -> "sword";
+                case MAGE -> "relic_black_hole";
+            });
+            choice.setItemMeta(meta);
+            menu.inventory.setItem(f.slot, choice);
+        }
         p.openInventory(menu.inventory);
     }
 
