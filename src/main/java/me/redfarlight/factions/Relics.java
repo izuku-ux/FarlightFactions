@@ -9,6 +9,10 @@ import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.entity.*;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
@@ -34,6 +38,7 @@ public class Relics implements Listener {
     private final Set<Mob> sleeping = new HashSet<>();
     private final Set<Mob> minions = new HashSet<>();
     private int souls;
+    private final Map<UUID, Boolean> soaring = new HashMap<>(); // could already fly
 
     public Relics(FarlightFactions plugin, Teams teams) {
         this.plugin = plugin;
@@ -115,14 +120,18 @@ public class Relics implements Listener {
         Location at = aim(p, 40);
         if (at == null) return false;
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (int i = 0; i < 25; i++) {
-            Location from = at.clone().add(random.nextDouble(-8, 8), random.nextDouble(10, 15), random.nextDouble(-8, 8));
-            at.getWorld().spawn(from, TNTPrimed.class, tnt -> {
-                tnt.setSource(p);
-                tnt.setFuseTicks(random.nextInt(40, 70));
-                tnt.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, p.getUniqueId().toString());
-            });
-        }
+        repeat(50, tick -> {
+            if (tick % 5 != 0) return; // 10 waves of 10, to spare the server
+            for (int i = 0; i < 10; i++) {
+                Location from = at.clone().add(random.nextDouble(-10, 10), random.nextDouble(10, 18),
+                        random.nextDouble(-10, 10));
+                at.getWorld().spawn(from, TNTPrimed.class, tnt -> {
+                    tnt.setSource(p);
+                    tnt.setFuseTicks(random.nextInt(40, 70));
+                    tnt.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, p.getUniqueId().toString());
+                });
+            }
+        }, () -> { });
         return true;
     }
 
@@ -139,6 +148,8 @@ public class Relics implements Listener {
         }, () -> {
             at.getWorld().spawnParticle(Particle.EXPLOSION, at, 10, 2, 1, 2);
             at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 0.6f);
+            Debris.boom(at, 8, 100);
+            Debris.crater(p, at, 5);
             for (LivingEntity e : enemiesAt(p, at, 6)) {
                 e.damage(10, p);
                 e.setVelocity(new Vector(0, 1.4, 0));
@@ -150,7 +161,7 @@ public class Relics implements Listener {
     private boolean timeStop(Player p) {
         Location centre = p.getLocation();
         List<LivingEntity> targets = enemiesAt(p, centre, 10);
-        long until = System.currentTimeMillis() + 4000;
+        long until = System.currentTimeMillis() + 10_000;
         for (LivingEntity t : targets) {
             stopped.put(t.getUniqueId(), until);
             if (t instanceof Mob mob && mob.hasAI()) {
@@ -159,7 +170,7 @@ public class Relics implements Listener {
             }
         }
         Map<Projectile, Vector> held = new HashMap<>();
-        repeat(80, tick -> {
+        repeat(200, tick -> {
             if (tick % 5 == 0) centre.getWorld().spawnParticle(Particle.END_ROD, centre, 40, 6, 2, 6, 0);
             for (Entity near : centre.getWorld().getNearbyEntities(centre, 10, 10, 10)) {
                 if (!(near instanceof Projectile shot) || held.containsKey(shot)) continue;
@@ -197,34 +208,78 @@ public class Relics implements Listener {
         if (isStopped(e.getPlayer())) e.setCancelled(true);
     }
 
-    // Follows the Mage: one strike a second for five seconds
+    // Follows the Mage for 7 seconds: hits enemies and strikes all over
     private boolean storm(Player p) {
-        repeat(100, t -> {
-            if (t % 20 != 0 || !p.isOnline() || p.isDead()) return;
-            for (LivingEntity e : enemies(p, 10)) {
+        repeat(140, t -> {
+            if (!p.isOnline() || p.isDead()) return;
+            ThreadLocalRandom random = ThreadLocalRandom.current();
+            if (t % 4 == 0) {
+                Location spot = p.getLocation().add(random.nextDouble(-25, 25), 0, random.nextDouble(-25, 25));
+                p.getWorld().strikeLightningEffect(p.getWorld().getHighestBlockAt(spot).getLocation().add(0.5, 1, 0.5));
+            }
+            if (t % 20 != 0) return;
+            for (LivingEntity e : enemies(p, 25)) {
                 if (mine(p, e)) continue;
                 e.getWorld().strikeLightningEffect(e.getLocation());
-                e.damage(3, p);
+                e.damage(4, p); // 2 hearts
             }
         }, () -> { });
         return true;
     }
 
     private boolean dragon(Player p) {
-        p.setVelocity(new Vector(0, 1.6, 0));
-        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 200, 0));
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!p.isOnline() || p.isDead()) return;
-            var seen = p.getTargetBlockExact(40);
-            Location at = seen != null ? seen.getLocation().add(0.5, 1, 0.5)
-                    : p.getWorld().getHighestBlockAt(p.getLocation()).getLocation().add(0.5, 1, 0.5);
-            at.getWorld().playSound(at, Sound.ENTITY_ENDER_DRAGON_GROWL, 2f, 1f);
-            repeat(100, t -> {
-                if (t % 5 == 0) at.getWorld().spawnParticle(Particle.WITCH, at, 150, 4, 0.5, 4, 0);
-                if (t % 10 == 0) enemiesAt(p, at, 7).forEach(e -> e.damage(4, p));
-            }, () -> { });
-        }, 20L);
+        boolean flew = p.getAllowFlight();
+        soaring.put(p.getUniqueId(), flew);
+        p.setAllowFlight(true);
+        p.setVelocity(new Vector(0, 1.3, 0));
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 2f, 1f);
+        repeat(200, t -> {
+            if (!soaring.containsKey(p.getUniqueId()) || p.isDead()) return;
+            if (t >= 15) { // hang in the air
+                p.setGravity(false);
+                p.setVelocity(new Vector());
+                p.setFallDistance(0);
+            }
+            if (t % 5 != 0) return;
+            var seen = p.getTargetBlockExact(50);
+            if (seen == null) return;
+            Location at = seen.getLocation().add(0.5, 1, 0.5);
+            at.getWorld().spawnParticle(Particle.WITCH, at, 120, 2.5, 0.4, 2.5, 0);
+            Vector line = at.toVector().subtract(p.getEyeLocation().toVector());
+            for (double d = 0.1; d < 1; d += 0.05) {
+                p.getWorld().spawnParticle(Particle.WITCH,
+                        p.getEyeLocation().add(line.clone().multiply(d)), 3, 0.2, 0.2, 0.2, 0);
+            }
+            for (LivingEntity e : enemiesAt(p, at, 4)) {
+                stopped.put(e.getUniqueId(), System.currentTimeMillis() + 2000);
+                e.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 6));
+                if (t % 10 == 0) e.damage(4, p);
+            }
+        }, () -> land(p));
         return true;
+    }
+
+    private void land(Player p) {
+        Boolean flew = soaring.remove(p.getUniqueId());
+        if (flew == null) return;
+        p.setGravity(true);
+        p.setAllowFlight(flew);
+        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 160, 0));
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSoaringDamage(EntityDamageEvent e) {
+        if (soaring.containsKey(e.getEntity().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onSoaringShot(ProjectileHitEvent e) {
+        if (e.getHitEntity() != null && soaring.containsKey(e.getHitEntity().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onSoaringQuit(PlayerQuitEvent e) {
+        land(e.getPlayer());
     }
 
     private boolean undead(Player p) {
@@ -252,28 +307,54 @@ public class Relics implements Listener {
             }));
         }
         minions.addAll(army);
+        for (Mob mob : army) {
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 600, 1));
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 600, 1));
+            var range = mob.getAttribute(Attribute.FOLLOW_RANGE);
+            if (range != null) range.setBaseValue(128);
+        }
+        Map<Mob, Player> prey = new HashMap<>();
         repeat(600, t -> {
-            if (t % 20 != 0) return;
+            if (t % 10 != 0) return;
             for (Mob mob : army) {
                 if (mob.isDead()) continue;
-                LivingEntity best = null;
-                double near = Double.MAX_VALUE;
-                for (LivingEntity e : enemiesAt(p, mob.getLocation(), 16)) {
-                    if (!(e instanceof Player || e instanceof Monster)) continue;
-                    if (e instanceof Player other && other.getGameMode() != GameMode.SURVIVAL) continue;
-                    double d = e.getLocation().distanceSquared(mob.getLocation());
-                    if (d < near) {
-                        near = d;
-                        best = e;
-                    }
+                Player target = prey.get(mob);
+                if (target == null || !huntable(target, mob)) { // lock on to the nearest enemy player
+                    target = mob.getWorld().getPlayers().stream()
+                            .filter(x -> !ally(p, x) && huntable(x, mob)
+                                    && x.getLocation().distanceSquared(mob.getLocation()) < 40 * 40)
+                            .min(Comparator.comparingDouble(x -> x.getLocation().distanceSquared(mob.getLocation())))
+                            .orElse(null);
+                    if (target != null) prey.put(mob, target);
                 }
-                mob.setTarget(best);
+                if (target != null) {
+                    if (target.getLocation().distanceSquared(mob.getLocation()) > 20 * 20) { // catch up
+                        mob.teleport(target.getLocation().add(ThreadLocalRandom.current().nextDouble(-3, 3), 0,
+                                ThreadLocalRandom.current().nextDouble(-3, 3)));
+                    }
+                    mob.setTarget(target);
+                } else {
+                    mob.setTarget(enemiesAt(p, mob.getLocation(), 16).stream()
+                            .filter(x -> x instanceof Monster).findFirst().orElse(null));
+                }
             }
         }, () -> {
             army.forEach(Entity::remove);
             minions.removeAll(army);
         });
         return true;
+    }
+
+    private boolean huntable(Player target, Mob mob) {
+        return target.isOnline() && !target.isDead() && target.getWorld() == mob.getWorld()
+                && target.getGameMode() == GameMode.SURVIVAL;
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onDoomBlast(EntityExplodeEvent e) {
+        if (e.getEntity() instanceof TNTPrimed && e.getEntity().getPersistentDataContainer().has(ownerKey)) {
+            Debris.boom(e.getLocation(), 4, 3);
+        }
     }
 
     // True if the entity is one of this player's summons
@@ -343,6 +424,10 @@ public class Relics implements Listener {
     }
 
     public void clearAll() {
+        for (UUID id : new ArrayList<>(soaring.keySet())) {
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) land(p);
+        }
         minions.forEach(Entity::remove);
         new ArrayList<>(sleeping).forEach(this::wake);
     }

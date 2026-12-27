@@ -9,6 +9,7 @@ import org.bukkit.block.TileState;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.AbstractArrow;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
@@ -26,6 +27,9 @@ import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareGrindstoneEvent;
 import org.bukkit.event.inventory.PrepareSmithingEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
@@ -52,13 +56,14 @@ public class Legendary implements Listener {
     private final Map<String, Weapon> issued = new HashMap<>();
     private final Map<String, Long> cooldowns = new HashMap<>();
     private final Map<String, Long> buffs = new HashMap<>();
+    private final Map<UUID, Long> lastSneak = new HashMap<>();
+    private final Map<UUID, UUID> gripped = new HashMap<>(); // victim -> mace holder
     private final Map<UUID, Long> frozen = new HashMap<>();
     private final Set<UUID> leaping = new HashSet<>();
 
     public Legendary(FarlightFactions plugin, Teams teams) {
         this.plugin = plugin;
         this.teams = teams;
-        Bukkit.getScheduler().runTaskTimer(plugin, this::zoom, 5L, 5L);
         this.key = new NamespacedKey(plugin, "meteor_mace");
         this.file = new File(plugin.getDataFolder(), "legendaries.yml");
         this.typeKey = new NamespacedKey(plugin, "weapon");
@@ -176,7 +181,7 @@ public class Legendary implements Listener {
         }
     }
 
-    private boolean mayUse(Entity e, Weapon w) {
+    boolean mayUse(Entity e, Weapon w) {
         return e instanceof Player p && plugin.factionOf(p) == w.faction();
     }
 
@@ -247,7 +252,7 @@ public class Legendary implements Listener {
     }
 
     // Each weapon type remembers its own choice
-    private void cycle(Player p, Weapon w) {
+    void cycle(Player p, Weapon w) {
         String id = p.getUniqueId() + ":" + w.name();
         choice.put(id, (choice.getOrDefault(id, 0) + 1) % powers(w).size());
         show(p, power(p, w));
@@ -302,7 +307,7 @@ public class Legendary implements Listener {
         }
         if (w == Weapon.MACE && direct) {
             target.getWorld().strikeLightningEffect(target.getLocation()); // every hit, no fire
-            e.setDamage(e.getDamage() + 2);
+            e.setDamage(e.getDamage() + 4); // 2 hearts
             if (proc(p, "freeze", 0.25, 20)) freeze(target, 30);
         }
         if (w == Weapon.AXE) {
@@ -313,9 +318,9 @@ public class Legendary implements Listener {
                 p.setFallDistance(0);
                 p.getWorld().playSound(target.getLocation(), Sound.ITEM_MACE_SMASH_GROUND, 1f, 1f);
             }
-            if (buffed(p, Power.BREAKER) && target instanceof Player other) other.setCooldown(Material.SHIELD, 100);
+            if (buffed(p, Power.BREAKER) && target instanceof Player other) other.setCooldown(Material.SHIELD, 580); // 29s
             if (buffed(p, Power.STUN)) {
-                freeze(target, 40);
+                freeze(target, 100);
                 buffs.remove(slot(p, Power.STUN));
             }
         }
@@ -349,7 +354,25 @@ public class Legendary implements Listener {
         if (left && !w.isRelic()) cycle(p, w);
         if (!right || w == Weapon.BOW) return;
         e.setUseInteractedBlock(Event.Result.DENY); // don't strip logs while using a power
+        cast(p, w);
+    }
 
+    // Bedrock players: double-tap sneak uses the selected power
+    @EventHandler
+    public void onDoubleSneak(PlayerToggleSneakEvent e) {
+        Player p = e.getPlayer();
+        if (!e.isSneaking() || p.getUniqueId().getMostSignificantBits() != 0) return; // Floodgate IDs
+        long now = System.currentTimeMillis();
+        boolean twice = now - lastSneak.getOrDefault(p.getUniqueId(), 0L) < 500;
+        lastSneak.put(p.getUniqueId(), now);
+        if (!twice) return;
+        Weapon w = typeOf(p.getInventory().getItemInMainHand());
+        if (w == null || w == Weapon.BOW || w.isArmour() || !mayUse(p, w)) return;
+        lastSneak.remove(p.getUniqueId());
+        cast(p, w);
+    }
+
+    private void cast(Player p, Weapon w) {
         if (w.isRelic()) {
             long carried = Arrays.stream(p.getInventory().getContents())
                     .map(this::typeOf).filter(x -> x != null && x.isRelic()).count();
@@ -370,12 +393,7 @@ public class Legendary implements Listener {
 
         switch (power) {
             case LEAP -> leap(p);
-            case PULL -> {
-                for (LivingEntity t : enemies(p, p, 8)) {
-                    Vector in = p.getLocation().toVector().subtract(t.getLocation().toVector());
-                    if (in.lengthSquared() > 1) t.setVelocity(in.normalize().multiply(1.2).setY(0.4));
-                }
-            }
+            case PULL -> grip(p);
             case BLOCK -> {
                 for (LivingEntity t : enemies(p, p, 6)) {
                     if (!(t instanceof Player other)) continue;
@@ -391,11 +409,14 @@ public class Legendary implements Listener {
             }
             case BREAKER, STUN -> buff(p, power, 8);
             case BERSERK -> {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 160, 0));
-                p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 160, 1));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 2400, 1));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 2400, 1));
             }
             case EARTH -> earthSplit(p);
-            case QUAKE -> slam(p);
+            case QUAKE -> {
+                Debris.boom(p.getLocation(), 9, 120);
+                slam(p);
+            }
             default -> { }
         }
     }
@@ -454,14 +475,14 @@ public class Legendary implements Listener {
     }
 
     private void dash(Player p) {
-        p.setVelocity(p.getLocation().getDirection().multiply(1.6).setY(0.2));
+        p.setVelocity(p.getLocation().getDirection().multiply(2.8).setY(0.25));
         Set<UUID> hit = new HashSet<>();
         new BukkitRunnable() {
             int ticks;
 
             @Override
             public void run() {
-                if (++ticks > 8 || !p.isOnline() || p.isDead()) {
+                if (++ticks > 14 || !p.isOnline() || p.isDead()) {
                     cancel();
                     return;
                 }
@@ -478,15 +499,17 @@ public class Legendary implements Listener {
 
         new BukkitRunnable() {
             int ticks;
+            double top = p.getLocation().getY();
 
             @Override
             public void run() {
                 ticks++;
+                top = Math.max(top, p.getLocation().getY());
                 boolean landed = ticks > 8 && ((Entity) p).isOnGround();
                 if (!p.isOnline() || p.isDead() || ticks > 100) {
                     end();
                 } else if (landed) {
-                    slam(p);
+                    shockwave(p, top - p.getLocation().getY());
                     end();
                 }
             }
@@ -497,6 +520,83 @@ public class Legendary implements Listener {
                 Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 10L);
             }
         }.runTaskTimer(plugin, 1L, 1L);
+    }
+
+    private void shockwave(Player p, double fall) {
+        double extra = fall <= 3 ? fall * 4 : fall <= 8 ? 12 + (fall - 3) * 2 : 22 + (fall - 8);
+        int density = p.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.DENSITY);
+        double damage = 6 + extra + density * 0.5 * fall;
+        p.getWorld().spawnParticle(Particle.EXPLOSION, p.getLocation(), 30, 5, 0.3, 5);
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 2f, 0.6f);
+        Debris.boom(p.getLocation(), 10, 160);
+        for (LivingEntity target : enemies(p, p, 10)) {
+            target.damage(damage, p);
+            Vector away = target.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
+            if (away.lengthSquared() > 0.01) away.normalize();
+            target.setVelocity(away.multiply(1.6).setY(0.8));
+        }
+    }
+
+    // Gravity Pull: victims hang where the mace is pointing and can't do anything
+    private void grip(Player p) {
+        Map<LivingEntity, Boolean> held = new HashMap<>(); // victim -> could already fly
+        for (LivingEntity t : enemies(p, p, 15)) {
+            if (gripped.containsKey(t.getUniqueId())) continue;
+            gripped.put(t.getUniqueId(), p.getUniqueId());
+            boolean flew = t instanceof Player v && v.getAllowFlight();
+            if (t instanceof Player v) v.setAllowFlight(true); // stops the server kicking them for flying
+            held.put(t, flew);
+        }
+        new BukkitRunnable() {
+            int ticks;
+
+            @Override
+            public void run() {
+                boolean over = ++ticks > 600 || !p.isOnline() || p.isDead();
+                Location point = p.getEyeLocation().add(p.getEyeLocation().getDirection().multiply(6));
+                held.entrySet().removeIf(entry -> {
+                    LivingEntity t = entry.getKey();
+                    if (!over && t.isValid() && t.getWorld() == p.getWorld()) {
+                        Vector pull = point.toVector().subtract(t.getLocation().toVector()).multiply(0.35);
+                        if (pull.length() > 2) pull.normalize().multiply(2);
+                        t.setVelocity(pull);
+                        t.setFallDistance(0);
+                        return false;
+                    }
+                    release(t, entry.getValue());
+                    return true;
+                });
+                if (held.isEmpty()) cancel();
+            }
+        }.runTaskTimer(plugin, 1L, 1L);
+    }
+
+    private void release(LivingEntity t, boolean flew) {
+        gripped.remove(t.getUniqueId());
+        if (t instanceof Player v) v.setAllowFlight(flew);
+        leaping.add(t.getUniqueId()); // no fall damage from being dropped
+        Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(t.getUniqueId()), 100L);
+    }
+
+    @EventHandler
+    public void onGrippedUse(PlayerInteractEvent e) {
+        if (gripped.containsKey(e.getPlayer().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onGrippedHit(EntityDamageByEntityEvent e) {
+        if (gripped.containsKey(e.getDamager().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onGrippedEat(PlayerItemConsumeEvent e) {
+        if (gripped.containsKey(e.getPlayer().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onGrippedQuit(PlayerQuitEvent e) {
+        if (gripped.remove(e.getPlayer().getUniqueId()) != null) e.getPlayer().setAllowFlight(
+                e.getPlayer().getGameMode() == GameMode.CREATIVE);
     }
 
     private void slam(Player p) {
@@ -551,6 +651,7 @@ public class Legendary implements Listener {
         for (int i = 1; i <= 10; i++) {
             Location at = p.getLocation().add(step.clone().multiply(i));
             crack(p, at);
+            Debris.boom(at, 2, 6);
             p.getWorld().spawnParticle(Particle.EXPLOSION, at, 1);
             for (Entity near : p.getWorld().getNearbyEntities(at, 1.5, 2, 1.5)) {
                 if (near instanceof LivingEntity t && !(near instanceof ArmorStand) && !ally(p, near)
@@ -558,15 +659,6 @@ public class Legendary implements Listener {
                     t.damage(7, p);
                     t.setVelocity(new Vector(0, 0.8, 0));
                 }
-            }
-        }
-    }
-
-    // Hawkeye: heavy slowness narrows the view, which works as a zoom on Java
-    private void zoom() {
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            if (p.isSneaking() && held(p) == Weapon.BOW) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 10, 5, false, false));
             }
         }
     }
@@ -633,6 +725,7 @@ public class Legendary implements Listener {
         switch (power) {
             case BLAST -> {
                 at.getWorld().spawnParticle(Particle.EXPLOSION, at, 6, 1, 1, 1);
+                Debris.boom(at, 5, 60);
                 at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
                 for (LivingEntity t : enemies(p, e.getEntity(), 4)) later(t, p, 6); // no block damage
             }
@@ -643,7 +736,7 @@ public class Legendary implements Listener {
             }
             case GRAPPLE -> grapple(p, at);
             case ICE -> {
-                if (target != null) freeze(target, 40);
+                if (target != null) freeze(target, 160);
             }
             case TOXIC -> {
                 if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 100, 1));
@@ -653,7 +746,7 @@ public class Legendary implements Listener {
                 if (target != null) later(target, p, 6);
             }
             case FLOAT -> {
-                if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 40, 2));
+                if (target != null) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 100, 2));
             }
             default -> { }
         }

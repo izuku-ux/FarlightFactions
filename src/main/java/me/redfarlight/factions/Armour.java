@@ -7,6 +7,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.Material;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -15,6 +16,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.block.Action;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -36,6 +38,7 @@ public class Armour implements Listener {
     private final Map<UUID, Integer> hidden = new HashMap<>(); // player -> which vanish this is
     private int vanishCount;
     private final Set<UUID> fireChosen = new HashSet<>();
+    private final Map<UUID, Long> taps = new HashMap<>();
 
     public Armour(FarlightFactions plugin, Teams teams, Legendary legendary) {
         this.plugin = plugin;
@@ -106,6 +109,22 @@ public class Armour implements Listener {
             if (fire) fireShield(p);
             else vanish(p);
         }
+    }
+
+    // Bedrock players: double-tap sneak casts
+    @EventHandler
+    public void onDoubleSneak(PlayerToggleSneakEvent e) {
+        Player p = e.getPlayer();
+        if (!e.isSneaking() || p.getUniqueId().getMostSignificantBits() != 0 || !set(p)) return;
+        Material held = p.getInventory().getItemInMainHand().getType();
+        if (!held.isAir() && !held.name().endsWith("_SWORD")) return;
+        long now = System.currentTimeMillis();
+        boolean twice = now - taps.getOrDefault(p.getUniqueId(), 0L) < 500;
+        taps.put(p.getUniqueId(), now);
+        if (!twice) return;
+        taps.remove(p.getUniqueId());
+        if (fireChosen.contains(p.getUniqueId())) fireShield(p);
+        else vanish(p);
     }
 
     // True if the power is still recharging
