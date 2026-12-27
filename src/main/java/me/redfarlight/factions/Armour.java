@@ -20,6 +20,7 @@ import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.block.Action;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.PrepareSmithingEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -58,12 +59,35 @@ public class Armour implements Listener {
 
     private void tick() {
         for (Player p : Bukkit.getOnlinePlayers()) {
+            removeNetherite(p);
             removeWrongFaction(p);
             boolean on = set(p);
             modifier(p, Attribute.MAX_HEALTH, "titan_health", 8, AttributeModifier.Operation.ADD_NUMBER, on);
             modifier(p, Attribute.KNOCKBACK_RESISTANCE, "titan_knockback", 0.4, AttributeModifier.Operation.ADD_NUMBER, on);
             if (!on && hidden.containsKey(p.getUniqueId())) reveal(p); // took the armour off while vanished
         }
+    }
+
+    private static boolean netheriteArmour(ItemStack item) {
+        if (item == null) return false;
+        String name = item.getType().name();
+        return name.startsWith("NETHERITE_") && (name.endsWith("_HELMET") || name.endsWith("_CHESTPLATE")
+                || name.endsWith("_LEGGINGS") || name.endsWith("_BOOTS"));
+    }
+
+    // No netherite armour on this server: anything already owned turns into diamond, keeping enchants
+    private void removeNetherite(Player p) {
+        ItemStack[] items = p.getInventory().getContents();
+        for (int i = 0; i < items.length; i++) {
+            if (!netheriteArmour(items[i])) continue;
+            Material diamond = Material.valueOf(items[i].getType().name().replace("NETHERITE_", "DIAMOND_"));
+            p.getInventory().setItem(i, items[i].withType(diamond));
+        }
+    }
+
+    @EventHandler
+    public void onSmithing(PrepareSmithingEvent e) {
+        if (netheriteArmour(e.getResult())) e.setResult(null);
     }
 
     // Other factions can't wear legendary armour

@@ -293,10 +293,10 @@ public class Relics implements Listener {
                 mob.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, p.getUniqueId().toString());
                 if (mob instanceof Zombie zombie) zombie.setAdult();
                 var gear = mob.getEquipment();
-                gear.setHelmet(new ItemStack(Material.NETHERITE_HELMET));
-                gear.setChestplate(new ItemStack(Material.NETHERITE_CHESTPLATE));
-                gear.setLeggings(new ItemStack(Material.NETHERITE_LEGGINGS));
-                gear.setBoots(new ItemStack(Material.NETHERITE_BOOTS));
+                gear.setHelmet(new ItemStack(Material.DIAMOND_HELMET));
+                gear.setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
+                gear.setLeggings(new ItemStack(Material.DIAMOND_LEGGINGS));
+                gear.setBoots(new ItemStack(Material.DIAMOND_BOOTS));
                 gear.setItemInMainHand(new ItemStack(mob instanceof Zombie ? Material.IRON_SWORD
                         : mob instanceof WitherSkeleton ? Material.STONE_SWORD : Material.BOW));
                 gear.setLeggingsDropChance(0);
