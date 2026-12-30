@@ -474,23 +474,32 @@ public class Legendary implements Listener {
         return false;
     }
 
+    // Bliss-style: a flat burst where you look, 2 hearts of true damage to anyone you pass through
     private void dash(Player p) {
-        p.setVelocity(p.getLocation().getDirection().multiply(2.8).setY(0.25));
+        Vector push = p.getLocation().getDirection().multiply(1.6);
         Set<UUID> hit = new HashSet<>();
+        leaping.add(p.getUniqueId()); // no fall damage afterwards
         new BukkitRunnable() {
             int ticks;
 
             @Override
             public void run() {
-                if (++ticks > 14 || !p.isOnline() || p.isDead()) {
+                if (++ticks > 8 || !p.isOnline() || p.isDead()) {
                     cancel();
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 60L);
                     return;
                 }
+                p.setVelocity(push);
+                p.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, p.getLocation(), 8, 0.2, 0.2, 0.2, 0.02);
                 for (LivingEntity t : enemies(p, p, 2)) {
-                    if (hit.add(t.getUniqueId())) t.damage(7, p);
+                    if (t instanceof Player other && (other.getGameMode() == org.bukkit.GameMode.CREATIVE
+                            || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)) continue;
+                    if (!hit.add(t.getUniqueId())) continue;
+                    t.damage(0.1, p); // gives you kill credit
+                    if (!t.isDead()) t.setHealth(Math.max(0, t.getHealth() - 4));
                 }
             }
-        }.runTaskTimer(plugin, 1L, 1L);
+        }.runTaskTimer(plugin, 0L, 1L);
     }
 
     private void leap(Player p) {
