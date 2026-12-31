@@ -5,7 +5,7 @@ public enum Power {
     LEAP(Weapon.MACE, "Leap and Slam", 30),
     PULL(Weapon.MACE, "Gravity Pull", 60),
     BLOCK(Weapon.MACE, "Shield and Pearl Block", 40),
-    DASH(Weapon.SWORD, "Dash", 15),
+    DASH(Weapon.SWORD, "Dash", 5),
     SHADOW(Weapon.SWORD, "Shadow Step", 25),
     MIRROR(Weapon.SWORD, "Reflect", 30),
     SKY(Weapon.AXE, "Mace Mode", 300),

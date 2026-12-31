@@ -118,7 +118,7 @@ public class Shards implements CommandExecutor, Listener {
         if (m != Material.DIAMOND_ORE && m != Material.DEEPSLATE_DIAMOND_ORE) return;
         ItemStack tool = e.getPlayer().getInventory().getItemInMainHand();
         if (!e.isDropItems() || tool.containsEnchantment(Enchantment.SILK_TOUCH)) return;
-        if (!e.getBlock().getDrops(tool, e.getPlayer()).isEmpty() && roll(0.25)) give(e.getPlayer(), Type.STEEL, 1);
+        if (!e.getBlock().getDrops(tool, e.getPlayer()).isEmpty() && roll(0.5)) give(e.getPlayer(), Type.STEEL, 1);
     }
 
     // Steel: smelted ancient debris (can't be farmed by placing it again)
@@ -149,9 +149,9 @@ public class Shards implements CommandExecutor, Listener {
         if (t == EntityType.WARDEN || t == EntityType.WITHER) give(killer, Type.WAR, 8);
         else if (t == EntityType.ELDER_GUARDIAN) give(killer, Type.WAR, 4);
         else if ((t == EntityType.WITHER_SKELETON || t == EntityType.PIGLIN_BRUTE
-                || t == EntityType.RAVAGER || t == EntityType.EVOKER) && roll(0.25)) give(killer, Type.WAR, 1);
-        else if (t == EntityType.SHULKER && roll(0.3)) give(killer, Type.ARCANE, 1);
-        else if (t == EntityType.BREEZE && roll(0.4)) give(killer, Type.ARCANE, 1);
+                || t == EntityType.RAVAGER || t == EntityType.EVOKER) && roll(0.5)) give(killer, Type.WAR, 1);
+        else if (t == EntityType.SHULKER && roll(0.5)) give(killer, Type.ARCANE, 1);
+        else if (t == EntityType.BREEZE && roll(0.5)) give(killer, Type.ARCANE, 1);
     }
 
     // Arcane: ancient city and end city chests

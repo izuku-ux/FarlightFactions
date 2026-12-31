@@ -476,7 +476,8 @@ public class Legendary implements Listener {
 
     // Bliss-style: a flat burst where you look, 2 hearts of true damage to anyone you pass through
     private void dash(Player p) {
-        Vector push = p.getLocation().getDirection().multiply(1.6);
+        Vector push = p.getLocation().getDirection().multiply(2.6); // a burst wherever you look
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BREEZE_JUMP, 1.5f, 1f);
         Set<UUID> hit = new HashSet<>();
         leaping.add(p.getUniqueId()); // no fall damage afterwards
         new BukkitRunnable() {
@@ -484,13 +485,14 @@ public class Legendary implements Listener {
 
             @Override
             public void run() {
-                if (++ticks > 8 || !p.isOnline() || p.isDead()) {
+                if (++ticks > 6 || !p.isOnline() || p.isDead()) {
                     cancel();
+                    if (p.isOnline()) p.setVelocity(p.getVelocity().multiply(0.35)); // crisp stop
                     Bukkit.getScheduler().runTaskLater(plugin, () -> leaping.remove(p.getUniqueId()), 60L);
                     return;
                 }
                 p.setVelocity(push);
-                p.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, p.getLocation(), 8, 0.2, 0.2, 0.2, 0.02);
+                p.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, p.getLocation().add(0, 1, 0), 30, 0.4, 0.5, 0.4, 0.05);
                 for (LivingEntity t : enemies(p, p, 2)) {
                     if (t instanceof Player other && (other.getGameMode() == org.bukkit.GameMode.CREATIVE
                             || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)) continue;
