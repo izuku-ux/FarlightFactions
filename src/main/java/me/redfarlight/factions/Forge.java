@@ -402,6 +402,12 @@ public class Forge implements Listener {
         save();
         World world = Bukkit.getWorld(s.world);
         if (world != null) world.playSound(new Location(world, s.x, s.y, s.z), Sound.BLOCK_ANVIL_USE, 1f, 1f);
+        String where = world == null ? "" : switch (world.getEnvironment()) {
+            case NETHER -> " (Nether)";
+            case THE_END -> " (End)";
+            default -> " (Overworld)";
+        };
+        Bukkit.broadcast(Component.text("Forge at X: " + s.x + ", Y: " + s.y + ", Z: " + s.z + where, NamedTextColor.YELLOW));
         Bukkit.broadcast(Component.text(p.getName() + " is forging the " + (w.isArmour() ? pieceName(input) : w.title) + "! " + minutes + " minutes to stop it.",
                 NamedTextColor.GOLD));
     }
