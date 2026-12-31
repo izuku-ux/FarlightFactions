@@ -65,6 +65,8 @@ public class Teams implements CommandExecutor, Listener {
 
     // Teammates, or in the 5-minute truce after leaving
     public boolean allied(UUID a, UUID b) {
+        // Newbie protection also stops abilities from touching them, both ways
+        if (!a.equals(b) && (Newbie.isProtected(a) || Newbie.isProtected(b))) return true;
         return areTeammates(a, b) || truces.getOrDefault(Set.of(a, b), 0L) > System.currentTimeMillis();
     }
 

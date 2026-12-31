@@ -62,6 +62,13 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         legendary.setRelics(relics);
         getServer().getPluginManager().registerEvents(relics, this);
         getServer().getPluginManager().registerEvents(new Forge(this, shards, teams, legendary), this);
+        Newbie newbie = new Newbie();
+        getServer().getPluginManager().registerEvents(newbie, this);
+        getCommand("newbie").setExecutor(newbie);
+        Bounty bounty = new Bounty(this, teams, shards);
+        getServer().getPluginManager().registerEvents(bounty, this);
+        getCommand("bounty").setExecutor(bounty);
+        getCommand("legendary").setExecutor(new Tracker(legendary));
     }
 
     @Override

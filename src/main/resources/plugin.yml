@@ -1,5 +1,5 @@
 name: FarlightFactions
-version: '0.20'
+version: '0.23'
 main: me.redfarlight.factions.FarlightFactions
 api-version: '26.3'
 commands:
@@ -12,6 +12,15 @@ commands:
   shards:
     description: Admin shard commands
     usage: /shards <type> [amount] | give <player> <type> [amount] | reset <player>
+    permission: farlight.admin
+  bounty:
+    description: Put a price on a player
+    usage: /bounty set <player> <amount> [diamonds|steel|war|arcane] | list
+  legendary:
+    description: See which legendaries have been forged
+  newbie:
+    description: Restart or end newbie protection
+    usage: /newbie <reset|end> <player>
     permission: farlight.admin
 permissions:
   farlight.admin:
