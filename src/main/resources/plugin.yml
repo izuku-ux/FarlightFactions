@@ -1,5 +1,5 @@
 name: FarlightFactions
-version: '0.23'
+version: '0.24'
 main: me.redfarlight.factions.FarlightFactions
 api-version: '26.3'
 commands:
@@ -16,6 +16,10 @@ commands:
   bounty:
     description: Put a price on a player
     usage: /bounty set <player> <amount> [diamonds|steel|war|arcane] | list
+  boss:
+    description: Start or end a boss fight
+    usage: /boss start [warlord|frost|ember] | end
+    permission: farlight.admin
   legendary:
     description: See which legendaries have been forged
   newbie:

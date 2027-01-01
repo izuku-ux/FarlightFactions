@@ -29,6 +29,7 @@ public class FarlightFactions extends JavaPlugin implements Listener {
     private NamespacedKey factionKey, changesKey, lastKey;
     private Legendary legendary;
     private Relics relics;
+    private Boss boss;
 
     // pending == null means the picker; otherwise the "are you sure?" screen
     private static final class Menu implements InventoryHolder {
@@ -68,12 +69,16 @@ public class FarlightFactions extends JavaPlugin implements Listener {
         Bounty bounty = new Bounty(this, teams, shards);
         getServer().getPluginManager().registerEvents(bounty, this);
         getCommand("bounty").setExecutor(bounty);
+        boss = new Boss(this, shards);
+        getServer().getPluginManager().registerEvents(boss, this);
+        getCommand("boss").setExecutor(boss);
         getCommand("legendary").setExecutor(new Tracker(legendary));
     }
 
     @Override
     public void onDisable() {
         if (relics != null) relics.clearAll();
+        if (boss != null) boss.end();
     }
 
     // Saved on the player, so it survives restarts

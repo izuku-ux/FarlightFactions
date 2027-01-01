@@ -4,6 +4,9 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Sound;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
@@ -113,6 +116,25 @@ public class Armour implements Listener {
         boolean has = instance.getModifier(key) != null;
         if (on && !has) instance.addTransientModifier(new AttributeModifier(key, amount, operation));
         if (!on && has) instance.removeModifier(key);
+    }
+
+    // Second Life: once a day, a full set saves you like a totem. A real totem is used first
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onResurrect(EntityResurrectEvent e) {
+        if (!e.isCancelled() || !(e.getEntity() instanceof Player p) || !set(p)) return;
+        NamespacedKey key = new NamespacedKey(plugin, "second_life");
+        long now = System.currentTimeMillis();
+        if (now - p.getPersistentDataContainer().getOrDefault(key, PersistentDataType.LONG, 0L) < 24L * 60 * 60 * 1000) return;
+        p.getPersistentDataContainer().set(key, PersistentDataType.LONG, now);
+        e.setCancelled(false);
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!p.isOnline() || p.isDead()) return;
+            var max = p.getAttribute(Attribute.MAX_HEALTH);
+            if (max != null) p.setHealth(Math.min(10, max.getValue()));
+            p.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 100, 1));
+            p.playSound(p.getLocation(), Sound.ITEM_TOTEM_USE, 1f, 1f);
+            p.sendMessage(Component.text("Second Life saved you! It recharges in 24 hours.", NamedTextColor.GOLD));
+        });
     }
 
     // Sneak + left-click switches, sneak + right-click casts (holding a sword or nothing)
