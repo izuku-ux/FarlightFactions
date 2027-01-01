@@ -49,12 +49,14 @@ public class Boss implements Listener, CommandExecutor {
         }
     }
 
-    private static final double HEALTH = 1000; // 500 hearts
+    private static final double HEALTH = 1000; // what the mob really has (the game caps max health)
+    private static final double TOUGHNESS = 10; // damage is divided by this, so 5,000 hearts in total
+    private static final double HIT_CAP = 100; // one hit does at most 50 hearts, so maces can't burst it
     private static final double MIN_DAMAGE = 20; // 10 hearts to qualify
     private static final int[] TOP_SHARDS = {25, 18, 14, 11, 9};
     private static final int[] TOP_DIAMONDS = {10, 7, 5, 3, 2};
     private static final int OTHER_SHARDS = 4;
-    private static final long TIME_LIMIT = 30 * 60_000;
+    private static final long TIME_LIMIT = 60 * 60_000;
 
     private final FarlightFactions plugin;
     private final Shards shards;
@@ -71,6 +73,7 @@ public class Boss implements Listener, CommandExecutor {
     private Chunk held;
     private long started;
     private int seconds;
+    private double turn;
 
     public Boss(FarlightFactions plugin, Shards shards) {
         this.plugin = plugin;
@@ -80,6 +83,7 @@ public class Boss implements Listener, CommandExecutor {
         this.file = new File(plugin.getDataFolder(), "boss.yml");
         this.yml = YamlConfiguration.loadConfiguration(file);
         Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
+        Bukkit.getScheduler().runTaskTimer(plugin, this::swirl, 20L, 2L);
     }
 
     private void save() {
@@ -159,6 +163,7 @@ public class Boss implements Listener, CommandExecutor {
             attribute(m, Attribute.SCALE, chosen.scale);
             attribute(m, Attribute.KNOCKBACK_RESISTANCE, 1);
             attribute(m, Attribute.FOLLOW_RANGE, 50);
+            attribute(m, Attribute.ATTACK_DAMAGE, 16);
             m.setHealth(HEALTH);
             EntityEquipment gear = m.getEquipment();
             if (gear != null && chosen != Kind.EMBER) {
@@ -231,7 +236,7 @@ public class Boss implements Listener, CommandExecutor {
         List<Player> targets = targets(30);
         if (targets.isEmpty()) return;
         boss.setTarget(targets.get(0));
-        if (++seconds % 7 == 0) attack(targets);
+        if (++seconds % 4 == 0) attack(targets);
     }
 
     // Survival players near the boss, closest first
@@ -247,7 +252,7 @@ public class Boss implements Listener, CommandExecutor {
     }
 
     private void hit(Player p, double amount) {
-        p.damage(amount, boss);
+        p.damage(amount * 1.5, boss);
     }
 
     private void attack(List<Player> targets) {
@@ -267,15 +272,22 @@ public class Boss implements Listener, CommandExecutor {
                     targets.stream().limit(3).forEach(p -> {
                         world.strikeLightningEffect(p.getLocation());
                         hit(p, 8);
-                        throwBlock(p, Material.BLACKSTONE);
                     });
+                    // 10 boulders, shared out between the players
+                    for (int i = 0; i < 10; i++) {
+                        Player p = targets.get(i % targets.size());
+                        Mob thrower = boss;
+                        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                            if (boss == thrower && p.isOnline() && !p.isDead()) throwBoulder(p);
+                        }, i * 5L);
+                    }
                 } else {
                     summon();
                 }
             }
             case FROST -> {
                 if (move == 0) { // freeze
-                    targets.stream().limit(2).forEach(p -> {
+                    targets.forEach(p -> {
                         p.setFreezeTicks(p.getMaxFreezeTicks() + 100);
                         p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 80, 3));
                         world.playSound(p.getLocation(), Sound.ENTITY_PLAYER_HURT_FREEZE, 1f, 1f);
@@ -323,37 +335,95 @@ public class Boss implements Listener, CommandExecutor {
         }
     }
 
-    // A thrown block that never becomes part of the world
-    private void throwBlock(Player target, Material material) {
-        FallingBlock block = boss.getWorld().spawnFallingBlock(boss.getEyeLocation().add(0, 1, 0), material.createBlockData());
-        tag(block);
-        block.setDropItem(false);
-        block.setPersistent(false);
-        Vector aim = target.getLocation().toVector().subtract(block.getLocation().toVector()).multiply(0.07);
-        block.setVelocity(aim.setY(aim.getY() + 0.4));
+    // A 2x2x2 boulder made of falling blocks, so Bedrock players see it too
+    private void throwBoulder(Player target) {
+        Location from = boss.getEyeLocation().add(0, 2, 0);
+        if (!target.getWorld().equals(from.getWorld())) return;
+        Vector velocity = target.getLocation().toVector().subtract(from.toVector()).multiply(0.07);
+        velocity.setY(velocity.getY() + 0.4);
+        List<FallingBlock> parts = new ArrayList<>();
+        for (int x = 0; x < 2; x++) {
+            for (int y = 0; y < 2; y++) {
+                for (int z = 0; z < 2; z++) {
+                    FallingBlock block = from.getWorld().spawnFallingBlock(
+                            from.clone().add(x - 0.5, y, z - 0.5), Material.BLACKSTONE.createBlockData());
+                    tag(block);
+                    block.setDropItem(false);
+                    block.setPersistent(false);
+                    block.setVelocity(velocity);
+                    parts.add(block);
+                }
+            }
+        }
         new BukkitRunnable() {
             int ticks;
 
             @Override
             public void run() {
-                boolean hitTarget = boss != null && target.getWorld().equals(block.getWorld())
-                        && target.getLocation().distanceSquared(block.getLocation()) < 3;
+                boolean hitTarget = boss != null && parts.stream().anyMatch(part -> part.isValid()
+                        && part.getWorld().equals(target.getWorld())
+                        && part.getLocation().distanceSquared(target.getLocation()) < 3);
                 if (hitTarget) hit(target, 7);
-                if (hitTarget || !block.isValid() || ++ticks > 60) {
-                    block.remove();
+                if (hitTarget || parts.stream().noneMatch(Entity::isValid) || ++ticks > 60) {
+                    parts.forEach(Entity::remove);
                     cancel();
                 }
             }
         }.runTaskTimer(plugin, 1L, 1L);
     }
 
+    // Two strands of colour spinning up around the boss
+    private void swirl() {
+        if (boss == null || !boss.isValid()) return;
+        turn += 0.25;
+        Color colour = switch (kind) {
+            case WARLORD -> Color.fromRGB(150, 40, 220);
+            case FROST -> Color.fromRGB(110, 220, 255);
+            case EMBER -> Color.fromRGB(255, 110, 20);
+        };
+        Particle.DustOptions dust = new Particle.DustOptions(colour, 2f);
+        double radius = boss.getWidth() + 1;
+        double height = boss.getHeight() + 0.5;
+        for (int strand = 0; strand < 2; strand++) {
+            for (int i = 0; i < 10; i++) {
+                double angle = turn + strand * Math.PI + i * 0.5;
+                boss.getWorld().spawnParticle(Particle.DUST, boss.getLocation().add(
+                        radius * Math.cos(angle), height * i / 10, radius * Math.sin(angle)), 1, 0, 0, 0, 0, dust);
+            }
+        }
+    }
+
     private void summon() {
+        if (minions.size() >= 6) { // war cry: the army charges
+            List<Player> prey = targets(30);
+            for (int i = 0; i < minions.size() && !prey.isEmpty(); i++) {
+                Mob m = minions.get(i);
+                Player p = prey.get(i % prey.size());
+                m.teleport(p.getLocation());
+                m.setTarget(p);
+                m.setHealth(m.getAttribute(Attribute.MAX_HEALTH).getValue());
+                m.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 160, 1));
+                m.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 160, 1));
+            }
+            boss.getWorld().playSound(boss.getLocation(), Sound.ENTITY_WITHER_SPAWN, 1f, 1.4f);
+            return;
+        }
         for (int i = 0; i < 3 && minions.size() < 6; i++) {
             Location at = boss.getLocation().add(ThreadLocalRandom.current().nextDouble(-3, 3), 0,
                     ThreadLocalRandom.current().nextDouble(-3, 3));
             minions.add(boss.getWorld().spawn(at, WitherSkeleton.class, m -> {
                 tag(m);
                 m.setPersistent(false);
+                EntityEquipment gear = m.getEquipment();
+                gear.setArmorContents(new ItemStack[]{new ItemStack(Material.NETHERITE_BOOTS),
+                        new ItemStack(Material.NETHERITE_LEGGINGS), new ItemStack(Material.NETHERITE_CHESTPLATE),
+                        new ItemStack(Material.NETHERITE_HELMET)});
+                gear.setItemInMainHand(new ItemStack(Material.NETHERITE_SWORD));
+                gear.setHelmetDropChance(0);
+                gear.setChestplateDropChance(0);
+                gear.setLeggingsDropChance(0);
+                gear.setBootsDropChance(0);
+                gear.setItemInMainHandDropChance(0);
             }));
         }
     }
@@ -384,6 +454,11 @@ public class Boss implements Listener, CommandExecutor {
     }
 
     @EventHandler(ignoreCancelled = true)
+    public void onMeteor(EntityDamageByEntityEvent e) {
+        if (e.getDamager() instanceof SmallFireball && tagged(e.getDamager())) e.setDamage(4); // 2 hearts
+    }
+
+    @EventHandler(ignoreCancelled = true)
     public void onHurt(EntityDamageEvent e) {
         if (!tagged(e.getEntity())) return;
         // The boss and its minions can't hurt each other
@@ -397,11 +472,18 @@ public class Boss implements Listener, CommandExecutor {
         }
     }
 
+    // Shrinks each hit instead of raising max health, after capping it
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onTough(EntityDamageEvent e) {
+        if (boss == null || !e.getEntity().equals(boss) || e.getCause() == EntityDamageEvent.DamageCause.KILL) return;
+        e.setDamage(Math.min(e.getDamage(), HIT_CAP) / TOUGHNESS);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDamaged(EntityDamageEvent e) {
         if (boss == null || !e.getEntity().equals(boss)) return;
         UUID who = credit(e);
-        if (who != null) damage.merge(who, Math.min(e.getFinalDamage(), boss.getHealth()), Double::sum);
+        if (who != null) damage.merge(who, Math.min(e.getFinalDamage(), boss.getHealth()) * TOUGHNESS, Double::sum);
     }
 
     @EventHandler
