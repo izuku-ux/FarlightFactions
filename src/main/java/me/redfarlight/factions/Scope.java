@@ -1,7 +1,5 @@
 package me.redfarlight.factions;
 
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -13,10 +11,9 @@ import org.bukkit.event.player.*;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
-import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
-// Sneaking turns the Farlight Bow into a spyglass. The bow is stored inside it
+// The zoom was removed. This only turns leftover Farlight Scopes back into bows
 public class Scope implements Listener {
     private final Legendary legendary;
     private final NamespacedKey key;
@@ -24,9 +21,9 @@ public class Scope implements Listener {
     public Scope(FarlightFactions plugin, Legendary legendary) {
         this.legendary = legendary;
         this.key = new NamespacedKey(plugin, "scoped_bow");
-        // Safety net: any scope held by someone who isn't sneaking becomes the bow again
+        // Any leftover scope becomes the bow again
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            for (Player p : Bukkit.getOnlinePlayers()) if (!p.isSneaking()) restore(p);
+            for (Player p : Bukkit.getOnlinePlayers()) restore(p);
         }, 10L, 10L);
     }
 
@@ -45,23 +42,6 @@ public class Scope implements Listener {
             ItemStack item = inv.getItem(i);
             if (isScope(item)) inv.setItem(i, bow(item));
         }
-    }
-
-    @EventHandler
-    public void onSneak(PlayerToggleSneakEvent e) {
-        Player p = e.getPlayer();
-        if (!e.isSneaking()) {
-            restore(p);
-            return;
-        }
-        ItemStack held = p.getInventory().getItemInMainHand();
-        if (legendary.typeOf(held) != Weapon.BOW || !legendary.mayUse(p, Weapon.BOW)) return;
-        ItemStack scope = new ItemStack(Material.SPYGLASS);
-        ItemMeta meta = scope.getItemMeta();
-        meta.displayName(Component.text("Farlight Scope", NamedTextColor.GOLD));
-        meta.getPersistentDataContainer().set(key, PersistentDataType.BYTE_ARRAY, held.serializeAsBytes());
-        scope.setItemMeta(meta);
-        p.getInventory().setItemInMainHand(scope);
     }
 
     // Sneak + left-click still switches the bow's power
